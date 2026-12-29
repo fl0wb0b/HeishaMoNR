@@ -20,8 +20,8 @@ const ROOMS = [['ki_oben', 'Kinderzimmer oben'], ['ki_unten', 'Kinderzimmer unte
 // ------------------------------------------------------------------ Parameter mit Herkunft (M = Messung an dieser Anlage, F = Forum 189605, A = Annahme, N = Nutzer, R = Regelwerk engine_core)
 const PARAM = {
     minVlC: [29, 'N: Soll-Vorlauf nie unter 29 °C (Heizkörper, 08.10./13.10.)'],
-    shiftMin: [ENGINE.WHITELIST.SetZ1HeatRequestTemperature.werte[0], 'R: Whitelist SetZ1HeatRequestTemperature −1…+1'],
-    shiftMax: [ENGINE.WHITELIST.SetZ1HeatRequestTemperature.werte[2], 'R: Whitelist SetZ1HeatRequestTemperature −1…+1'],
+    shiftMin: [-1, 'R: der Plan rechnet nur mit −1/0/+1 (Whitelist seit 29.12.2026 bis −2)'],
+    shiftMax: [Math.max.apply(null, ENGINE.WHITELIST.SetZ1HeatRequestTemperature.werte), 'R: Whitelist SetZ1HeatRequestTemperature, höchstens +1'],
     haltMin: [ENGINE.LOCK_CFG.shiftHaltMin, 'R: shiftHaltMin – Gegenrichtung frühestens 60 min nach der letzten Änderung'],
     gegenMin: [ENGINE.LOCK_CFG.gegenMin, 'R: gegenMin – Gegenrichtung ohne Komfort-Notfall erst nach 240 min'],
     notK: [ENGINE.LOCK_CFG.notK, 'R: notK – Komfort-Notfall ab 0,3 K außerhalb des Bandes'],

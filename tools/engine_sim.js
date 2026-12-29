@@ -48,6 +48,7 @@ function runSeq(n, f, S0, c) {                                                  
     return {S: S, outs: outs};
 }
 const r0 = (o, id) => o.res.find(r => r.id === id);
+const FEN_K = E.FENSTER.sturzK; E.FENSTER.sturzK = 99;                           // die Szenarien unten lassen Räume in einer Minute springen (für die Maschine ein offenes Fenster); die Erkennung prüft Abschnitt (fen)
 
 
 // ================================================================== (a8) Regel-Review RE-1: -1 K im Dauerlauf
@@ -114,7 +115,7 @@ console.log('--- (v9) kein +1 K im Dauerlauf');
     check('v9.12 Dauerlauf in Comfort: kein +1 K, die Kachel nennt keine Efficiency-Messung als Grund', !plus9(R12) && /für Comfort nicht gemessen/.test(g9(R12)) && !/Efficiency hält/.test(g9(R12)), g9(R12));
     const altCfg9 = E.mergeCfg({rules: {raum_offset: {kaltK: 0.2}}});
     check('v9.10 gespeicherte Konfiguration ohne den neuen Wert: plusLaufMin 45 min greift, Version 9',
-          altCfg9.rules.raum_offset.plusLaufMin === 45 && altCfg9.rules.raum_offset.plusVorlaufK === undefined && E.RULE.raum_offset.ver === 9, '');
+          altCfg9.rules.raum_offset.plusLaufMin === 45 && altCfg9.rules.raum_offset.plusVorlaufK === undefined && E.RULE.raum_offset.ver === 12, '');
 }
 
 // ================================================================== (vs4) Vorausschau v4
@@ -739,7 +740,7 @@ console.log('--- (c2) Klickweg: jede Stufe der Pruefkette einzeln, Ruecklesen, W
         ['nicht mit Wasserfuehler (TOP111 = 1)', b => { b.ctx.plant.z1Sensor = 1; }, /Heizkurvenmodus/],
         ['Befehl wartet noch auf Bestaetigung', b => { b.A.pending = {name: 'SetQuietMode', value: 0, ts: NC - 30000, versuche: 1, art: 'uebernahme', id: 'q'}; }, /wartet noch/],
         ['Uebernahme derselben Groesse aktiv (andere Regel)', b => { b.A.aktiv = {id: 'v', rule: 'vorausschau', groesse: 'shift', name: 'SetZ1HeatRequestTemperature', value: -1, von: 0, ts: NC - 60 * MIN, bis: NC + 60 * MIN, bestaetigt: true}; }, /Für die Verschiebung läuft schon eine Übernahme \(Vorausschau −1 K, 0 → -1\)/],
-        ['Uebernahme derselben Regel in Gegenrichtung (keine Fortsetzung)', b => { b.A.aktiv = {id: 'r0', rule: 'raum_offset', groesse: 'shift', name: 'SetZ1HeatRequestTemperature', value: -1, von: 0, ts: NC - 60 * MIN, bis: NC + 60 * MIN, bestaetigt: true}; }, /Für die Verschiebung läuft schon eine Übernahme \(Raumeinfluss ±1 K, 0 → -1\)/],
+        ['Uebernahme derselben Regel in Gegenrichtung (keine Fortsetzung)', b => { b.A.aktiv = {id: 'r0', rule: 'raum_offset', groesse: 'shift', name: 'SetZ1HeatRequestTemperature', value: -1, von: 0, ts: NC - 60 * MIN, bis: NC + 60 * MIN, bestaetigt: true}; }, /Für die Verschiebung läuft schon eine Übernahme \(Raumeinfluss \+1\/−2 K, 0 → -1\)/],
         ['Rate: letzter Befehl vor 9 min', b => { b.A.lastSend = NC - 9 * MIN; }, /Zu schnell/],
         ['Tageslimit: 6 Befehle heute', b => { b.A.day = E.ymd(NC); b.A.n = 6; }, /Tageslimit/]
     ];
@@ -812,7 +813,7 @@ const allScores = R => [].concat.apply([], R.outs.map(o => o.scores));
     const RV = E.RULE.vorausschau;
     check('Regelwerk: Vorausschau v5 (05.11.2026: ohne Modell-Gate, nur Fahrplan-Reihe; Gebaeudemodell v3 seit 15.10.) ist Befehlsregel der Groesse "shift" (nur -1 K, Richtung soll_runter, eigene Basisrate "vorausschau|v3") mit Sperren Vorrang, Gegenrichtung (ohne Modell-Gate); der Zweck nennt, warum +1 K gestrichen ist (Kurve wird alle 5 min nachgefuehrt, Raeume bei Kaelte ueber der Bandmitte, Hochlauf +48 %) und das Gebaeudemodell v3; Raumeinfluss v5 nimmt an der Arbitrierung teil',
           RV && RV.ver === 5 && /Seit v5 .*ohne das Gate des Gebäudemodells/.test(RV.zweck) && RV.groesse === 'shift' && RV.art === 'befehl' && RV.richtung === 'soll_runter' && RV.basis === 'vorausschau|v4' && RV.kurz === 'Vorausschau −1 K' && /ohne den Zweig \+1 K/.test(RV.zweck) && /alle 5 min/.test(RV.zweck) && /Bandmitte/.test(RV.zweck) && /\+48 %/.test(RV.zweck) && /T_innen − T_außen\) − Gewinne/.test(RV.zweck) &&
-          !RV.sperren.includes('modell') && ['vorrang', 'gegenrichtung'].every(x => RV.sperren.includes(x)) && E.RULE.raum_offset.ver === 9 && ['vorrang', 'gegenrichtung'].every(x => E.RULE.raum_offset.sperren.includes(x)) && RV.befehl.name === 'SetZ1HeatRequestTemperature', RV.sperren.join(','));
+          !RV.sperren.includes('modell') && ['vorrang', 'gegenrichtung'].every(x => RV.sperren.includes(x)) && E.RULE.raum_offset.ver === 12 && ['vorrang', 'gegenrichtung'].every(x => E.RULE.raum_offset.sperren.includes(x)) && RV.befehl.name === 'SetZ1HeatRequestTemperature', RV.sperren.join(','));
     const iVs = E.RULES.findIndex(x => x.id === 'vorausschau');
     // v5: Gate geschlossen aendert nichts mehr (die Regel braucht das Modell-Gate nicht); Vergleichslagen fuer die Basisrate laufen wie bisher mit
     let R = runD(300, i => inp(T0 + i * MIN, {vs: vsx(VSK.down, {gate: 0, n: 1})}));
@@ -1390,9 +1391,13 @@ console.log('--- (f) Regel-Review 2. Durchgang: Blocker B1–B7, Empfehlungen R1
             nf && nf[0] === 63 && /Heizstab-Nähe \(Außen 1 °C, Vorlauf 2,0 K unter Soll/.test(nf[2]) && /2 → 0/.test(nf[1]), JSON.stringify(nf));
       // Kaelte-Vorsorge aus der Vorhersage (am Abend, nicht erst nachts) und Halten der Freigabe aus einer harten Stufe
       const vsAt = (a0, fc) => ({age: 20, at: [a0, a0, fc, fc, fc, fc, fc, fc], n: 1, minDays: 10, gate: 0, aktiv: 0});
-      const kv = (a0, fc, q) => { const d = {at: a0, q: q, hc: 1, vs: vsAt(a0, fc), tc: E.taktCfg(null), copSum: {}, now: T0}; return E.kaltQ(d, cfg.rules.quiet_freigabe); };
+      const cV6 = E.mergeCfg({rules: {quiet_freigabe: {vorsorgeH: 6}}});               // bis v6 Standard, seit v7 nur noch auf Wunsch (Automatik nach Aussentemperatur aus)
+      const kv = (a0, fc, q, cc) => { const d = {at: a0, q: q, hc: 1, vs: vsAt(a0, fc), tc: E.taktCfg(null), copSum: {}, now: T0}; return E.kaltQ(d, (cc || cV6).rules.quiet_freigabe); };
       const k1 = kv(5, 1, 3), k2 = kv(5, 3, 3), k3 = kv(5, 1, 2), k4 = kv(2.5, 4, 3);
-      check('Kälte-Vorsorge (Nutzer-Erfahrung 1–3 °C, Regel-Review B4): Außen 5 °C, Vorhersage 1 °C in den nächsten 6 h, Quiet 3 -> Vorschlag schon jetzt; Vorhersage 3 °C -> keiner; Quiet 2 deckelt bei 1 °C mit 21 Hz (Messtabelle) -> kein harter Deckel; Außen 2,5 °C hält eine Freigabe (Hysterese bis 3 °C)',
+      const dV7 = E.defaults(), n1 = kv(5, 1, 3, dV7), n2 = kv(1, 1, 3, dV7);
+      check('Quiet-Freigabe v7 (27.12.2026): Vorhersage 1 °C bei Außen 5 °C ist im Standard kein Anlass mehr (die Automatik stellt bei 2 °C selbst um), gemessen 1 °C mit hartem Deckel weiter schon',
+            E.RULE.quiet_freigabe.ver === 8 && !n1.ja && !n1.kalt && n2.ja && /Außen 1 °C/.test(n2.txt), JSON.stringify([n1, n2]));
+      check('Kälte-Vorsorge mit vorsorgeH 6 (Nutzer-Erfahrung 1–3 °C, Regel-Review B4): Außen 5 °C, Vorhersage 1 °C in den nächsten 6 h, Quiet 3 -> Vorschlag schon jetzt; Vorhersage 3 °C -> keiner; Quiet 2 deckelt bei 1 °C mit 21 Hz (Messtabelle) -> kein harter Deckel; Außen 2,5 °C hält eine Freigabe (Hysterese bis 3 °C)',
             k1.ja && /Vorhersage 1,0 °C in den nächsten 6 h/.test(k1.txt) && !k2.ja && !k2.kalt && k3.kalt && !k3.ja && k4.halten && !k4.kalt, JSON.stringify([k1, k2, k3, k4].map(k => [k.ja, k.kalt, k.halten, k.cap]))); }
     // ---- B5: Rueckweg des Hebels +1 K bei Heizstab-Naehe, Raum ueber der Bandmitte, Takt-Ende
     { const S0 = E.newState(T0 - MIN); S0.arb.applied = {rule: 'quiet_strecken', w: 1, von: 0, ts: T0 - 300 * MIN}; S0.shift = 1;
@@ -1691,7 +1696,7 @@ function frostSim(opts) {
             o.res.forEach(r => { if (r.neu) { log.props.push({i: i, rule: r.id, v: S.rules[r.id].prop.cmd.value, von: S.rules[r.id].prop.von, was: S.rules[r.id].prop.was}); } });
             const ctx = {now: t, enabled: true, knoten: true, rules: ['quiet_freigabe', 'quiet_strecken', 'raum_offset'], eng: {ts: t, prop: o.prop, locks: o.locks, stoerung: o.stoerung}, cfg: cfg, endReason: o.ende, halten: o.halten};
             const pl = () => ({q: P.q, shift: P.sh, hpAge: 0.4, block: 0, heatMode: 0, z1Sensor: 0});
-            const setP = (m, art) => { const v = +m.payload; if (/Quiet/.test(m.topic)) { if (Math.abs(v - P.q) > 3) { log.sprung++; } P.q = v; } else { if (Math.abs(v - P.sh) > 1) { log.sprung++; } P.sh = v; } log.sends.push([i, m.topic.split('/').pop(), v, art]); };
+            const setP = (m, art) => { const v = +m.payload; if (/Quiet/.test(m.topic)) { if (Math.abs(v - P.q) > 3) { log.sprung++; } P.q = v; } else { if (Math.abs(v - P.sh) > 1 && !(v === 0 && /Rückweg|Zurücksetzen/.test(art))) { log.sprung++; } P.sh = v; } log.sends.push([i, m.topic.split('/').pop(), v, art]); };
             if (o.prop && o.prop.art === 'befehl') { const r = E.applyRequest(A, {topic: 'uebernehmen', payload: {id: o.prop.id, sum: o.prop.sum}}, Object.assign({}, ctx, {plant: pl()})); A = r.A; r.send.forEach(m => setP(m, 'Klick')); }
             const r2 = E.applyTick(A, Object.assign({}, ctx, {now: t + 15000, plant: pl()})); A = r2.A; r2.send.forEach(m => setP(m, (r2.log.find(l => l.aktion === 'rueckweg') || {}).grund || 'Wiederholung'));
         } catch (e) { log.errors++; if (log.errors < 3) { console.log(e.stack); } }
@@ -1708,7 +1713,7 @@ function RG4(r) { return [
     F.sends.filter(s0 => s0[3] === 'Klick').forEach(s0 => { const d = Math.floor(s0[0] / 1440); perDay[d] = (perDay[d] || 0) + 1; });
     const rev = []; for (let k = 1; k < raumS.length; k++) { if (raumS[k][0] - raumS[k - 1][0] < 60) { rev.push(raumS[k][0]); } }
     const tk = E.taktKennzahlen(F.S.takt, F.S.last, null), mlF = E.mindestLeistung(F.S.takt, null);
-    check('8 Tage Fake-Uhr mit Frost (Tage 3-5: -12…-4 °C, Mindestfrequenz 25/35 Hz, Abtauen alle 150 Laufminuten; Nutzer stellt am Frost-Tag Quiet 3), jeder Vorschlag per Klick: kein Fehler, nie ein Sprung > 1 K, hoechstens 6 Uebernahmen je Tag (Uebernahme-Limit; Rueckwege extra), keine zwei Verschiebungs-Befehle binnen 60 min; die Mindestfrequenz erscheint in Deckel/Schwelle; Takt-Messung zaehlt die Starts',
+    check('8 Tage Fake-Uhr mit Frost (Tage 3-5: -12…-4 °C, Mindestfrequenz 25/35 Hz, Abtauen alle 150 Laufminuten; Nutzer stellt am Frost-Tag Quiet 3), jeder Vorschlag per Klick: kein Fehler, nie ein Schritt > 1 K (nur der Rueckweg geht von −2 K direkt auf 0), hoechstens 6 Uebernahmen je Tag (Uebernahme-Limit; Rueckwege extra), keine zwei Verschiebungs-Befehle binnen 60 min; die Mindestfrequenz erscheint in Deckel/Schwelle; Takt-Messung zaehlt die Starts',
           F.errors === 0 && F.sprung === 0 && Object.keys(perDay).every(d => perDay[d] <= 6) && rev.length === 0 && F.frostGrund > 0 && tk.starts24h >= 0 && F.starts > 0,
           'Befehle ' + F.sends.length + ' (' + JSON.stringify(perDay) + '), Verschiebung ' + raumS.map(s0 => E.iso(new Date(2026, 11, 7).getTime() + s0[0] * MIN).slice(5, 16) + ' ' + s0[2] + ' ' + String(s0[3]).slice(0, 30)).join(' | ') + ' · Frost-Gruende ' + F.frostGrund + ' · Abtau-Bedarf ' + F.abtauBedarf + ' min · Starts ' + F.starts + ' · Mindestleistung ' + JSON.stringify(mlF.map(x => [x[0], x[4], x[3]])));
     const qS = F.sends.filter(s0 => s0[1] === 'SetQuietMode'), frostQ3 = qS.filter(s0 => s0[0] >= 3 * 1440 + 600 && s0[0] < 6 * 1440 && s0[2] === 3);
@@ -2074,15 +2079,33 @@ console.log('--- (b7) Bewertung v7');
     // vs5.9 Verhalten (Kimi-Kontrolle 05.11.): Heizstab 370-400 min nach dem Vorschlag (Minute 400-430) zaehlt nicht mehr fuer den Fall, 70-100 min danach (Minute 100-130) schon
     const v5h = (a, b) => i => Object.assign(v5in('fahrplan')(i), {heaterI: i >= a && i < b ? 1 : 0});
     const dmgV = R => allScores(R).filter(s0 => s0.typ === 'schaden' && s0.regel === 'vorausschau');
-    const Hs = runD(1500, v5h(400, 430), undefined, d5), Hf = runD(1500, v5h(100, 130), undefined, d5);
+    const Hs = runD(1500, v5h(400, 430), undefined, d5), Hf = runD(1500, v5h(100, 130), undefined, E.mergeCfg({sv: 8}));   // sv 8: seit v9 ist der Heizstab kein Schaden eines Soll-runter-Vorschlags
     check('vs5.9 Schaden "Heizstab" der Vorausschau: 370-400 min nach dem Vorschlag kein Schaden (Frist 6 h), 70-100 min danach wird er gezaehlt',
           shiftProps(Hs).some(x => x.rule === 'vorausschau' && x.i === 30) && !dmgV(Hs).some(x => x.arten.includes('heizstab')) && dmgV(Hf).some(x => x.arten.includes('heizstab')), JSON.stringify({spaet: dmgV(Hs).map(x => x.arten), frueh: dmgV(Hf).map(x => x.arten)}));
     // b8 Bewertung v8 (13.11.2026, Frost-Nachmessung V7): Heizstab nur waehrend einer Abtauung (Abtau-Heizstab bei AT < 0 °C) ist kein Schaden; v7 zaehlte ihn
     const v5hd = (a, b) => i => Object.assign(v5h(a, b)(i), {defrost: i >= a - 3 && i < b ? 1 : 0});
-    const Hd8 = runD(1500, v5hd(100, 106), undefined, d5), Hd7 = runD(1500, v5hd(100, 106), undefined, E.mergeCfg({sv: 7})), Hn8 = runD(1500, v5h(100, 106), undefined, d5);
+    const Hd8 = runD(1500, v5hd(100, 106), undefined, E.mergeCfg({sv: 8})), Hd7 = runD(1500, v5hd(100, 106), undefined, E.mergeCfg({sv: 7})), Hn8 = runD(1500, v5h(100, 106), undefined, E.mergeCfg({sv: 8}));
     check('b8.1 Bewertung v8: Heizstab 6 min nur in einer Abtauung (70 min nach dem Vorschlag) kein Schaden „Heizstab lief“; mit v7 −50; derselbe Heizstab ohne Abtauung zaehlt auch in v8',
-          E.SCORE_VER === 8 && shiftProps(Hd8).some(x => x.rule === 'vorausschau' && x.i === 30) && !dmgV(Hd8).some(x => x.arten.includes('heizstab')) && dmgV(Hd7).some(x => x.arten.includes('heizstab') && x.sv === 7) &&
+          shiftProps(Hd8).some(x => x.rule === 'vorausschau' && x.i === 30) && !dmgV(Hd8).some(x => x.arten.includes('heizstab')) && dmgV(Hd7).some(x => x.arten.includes('heizstab') && x.sv === 7) &&
           dmgV(Hn8).some(x => x.arten.includes('heizstab') && x.sv === 8 && x.punkte <= -50), JSON.stringify({v8: dmgV(Hd8).map(x => x.arten), v7: dmgV(Hd7).map(x => [x.arten, x.sv]), ohneAbtau: dmgV(Hn8).map(x => [x.arten, x.sv, x.punkte])}));
+}
+
+// b9 Bewertung v9 (27.12.2026): Verdichter steht in der Abtauung kurz (Umschalten) = kein Schaden "Verdichter stoppte binnen 10 min"; ein echter Stopp zaehlt weiter
+{   const at25 = new Array(25).fill(0).map((_, h) => h >= 6 ? 4 : 0), d5 = E.defaults();
+    const lauf = (df, a, b) => i => inp(T0 + i * MIN, Object.assign({vs: vsx(at25, {gate: 0, n: 25, quelle: 'fahrplan'}), rooms: rooms({ki_oben: 22.6, ki_unten: 21, schlaf: 21})}, i >= a && i < b ? {hz: 0, rt: 0} : {}, df && i >= a - 1 && i < b + 4 ? {defrost: 1} : {}));
+    const st = R => R.S.sc.cases.filter(x => x.dmg.includes('stopp10'));      // offene Faelle (gebucht wird erst am Ende des letzten Horizonts)
+    const A9 = runD(60, lauf(true, 34, 35), undefined, d5), A8 = runD(60, lauf(true, 34, 35), undefined, E.mergeCfg({sv: 8})), B9 = runD(60, lauf(false, 34, 50), undefined, d5), C9 = runD(60, lauf(false, 39, 55), undefined, d5), D9 = runD(60, lauf(false, 43, 59), undefined, d5);
+    check('b9.1 Bewertung v9: Stillstand in der Abtauung 4 min nach dem Vorschlag kein Schaden; mit v8 −30; ein echter Stopp zaehlt auch in v9, auch in Minute 9 (Abtauung erst danach ausgeschlossen), nicht in Minute 13',
+          E.SCORE_VER === 9 && [A9, A8, B9].every(R => shiftProps(R).some(x => x.i === 30)) && st(A9).length === 0 && st(A8).length === 1 && st(A8)[0].sv === 8 && st(B9).length === 1 && st(B9)[0].sv === 9 && st(C9).length === 1 && st(D9).length === 0,
+          JSON.stringify([A9, A8, B9].map(R => [shiftProps(R).map(x => [x.i, x.rule]), st(R).map(x => [x.sv, x.dmg])])));
+    const hs = (sv, dir) => { const c = E.mergeCfg({sv: sv}), S = runD(40, lauf(false, 99, 99), undefined, c).S; S.sc.cases.forEach(x => { if (dir) { x.dir = dir; } });
+        return E.step(S, Object.assign(lauf(false, 99, 99)(40), {heaterI: 1}), c).S.sc.cases.map(x => [x.dir, x.dmg.includes('heizstab')]); };
+    const h9 = hs(9), h8 = hs(8), h9m = hs(9, 'mehr_leistung'), h9w = hs(9, 'weniger_leistung');
+    check('b9.3 Bewertung v9: Heizstab ausserhalb der Abtauung kein Schaden fuer „Soll runter“ und „mehr Leistung“, weiter Schaden fuer „weniger Leistung“; mit v8 Schaden',
+          h9.some(x => x[0] === 'soll_runter') && !h9.some(x => x[1]) && h8.every(x => x[1]) && !h9m.some(x => x[1]) && h9w.every(x => x[1]), JSON.stringify([h9, h8, h9m, h9w]));
+    const gr = v => { const R = runD(5, i => inp(T0 + i * MIN, {rooms: rooms({schlaf: v})}), undefined, d5); return stAt(R, 4, 'raum_offset').grund; }, bandS = rooms({}).find ? rooms({}).find(r => r.id === 'schlaf') : null;
+    const mn = bandS ? bandS.min : 20;
+    check('b9.2 Text Raumeinfluss: ein Raum 0,1 K unter Minimum heisst nicht „alle Räume im Band“', /0,1 K unter Minimum \(Bedarf erst ab 0,2 K\)/.test(gr(mn - 0.1)) && /alle Räume im Band/.test(gr(mn + 0.3)), gr(mn - 0.1) + ' | ' + gr(mn + 0.3));
 }
 
 // ================================================================== (y) wertung-lueften (22.10.2026): Bewertung v6, Gegenprobe der Raum-Prognosen mit Fremdursachen, Naturexperimente getrennt
@@ -2137,7 +2160,7 @@ console.log('--- (z) Heizregelung v4 und Raumeinfluss v7 (Raumeinfluss seit v9 m
     const dcfg = E.defaults(), c6 = E.mergeCfg({rules: {raum_offset: {bedTiefK: 0.2, plusLaufMin: 1e9}}}), c3 = E.mergeCfg({rules: {heizregelung: {warmUeberK: 99}}});   // Standardwerte; v6-Tiefe bzw. ohne v4-Grenze zum Vergleich
     dcfg.rules.raum_offset.plusLaufMin = 1e9;                                   // v9: die Faelle hier pruefen +1 K im Lauf (Tiefe v7); die Dauerlauf-Sperre prueft Abschnitt (v9)
     check('z0 Regelwerk 31.10.2026: Heizregelung v4 (warmUeberK 0,5 K), Raumeinfluss v7 (bedTiefK 0,5 K, eigenNachMitte 1), Basisraten-Schluessel raum_offset|v3, raum_offset|v5|minus unveraendert; seit Heizregelung v5 eigene Basisrate heizregelung|v5 (Vergleichslage mit Dauerlauf), Herkunft mit Messung',
-          E.RULE.heizregelung.ver === 5 && E.RULE.raum_offset.ver === 9 && dcfg.rules.heizregelung.warmUeberK === 0.5 && dcfg.rules.raum_offset.bedTiefK === 0.5 && dcfg.rules.raum_offset.eigenNachMitte === 1 && dcfg.rules.raum_offset.kaltK === 0.2 &&
+          E.RULE.heizregelung.ver === 6 && E.RULE.raum_offset.ver === 12 && dcfg.rules.heizregelung.warmUeberK === 0.5 && dcfg.rules.raum_offset.bedTiefK === 0.5 && dcfg.rules.raum_offset.eigenNachMitte === 1 && dcfg.rules.raum_offset.kaltK === 0.2 &&
           E.RULE.heizregelung.basis === 'heizregelung|v5' && E.RULE.raum_offset.basis === 'raum_offset|v3' && E.RULE.raum_offset.basisMinus === 'raum_offset|v5|minus' &&
           ['warmUeberK'].every(k => /MESSUNG/.test(E.RULE.heizregelung.schwellen.find(x => x.key === k).herkunft)) && ['bedTiefK', 'eigenNachMitte'].every(k => /MESSUNG/.test(E.RULE.raum_offset.schwellen.find(x => x.key === k).herkunft)) &&
           /v4 \(31\.10\.2026/.test(E.RULE.heizregelung.zweck) && /v7 \(31\.10\.2026/.test(E.RULE.raum_offset.zweck), E.RULES.map(R => R.id + ' v' + R.ver).join(', '));
@@ -2705,6 +2728,100 @@ if (require.main === module) {
     const t = keys.map(BN);
     check('Replay-Basisraten: jeder Basis-Schluessel hat einen Regelnamen, kein undefined, kein | in der Zelle (z. B. ' + BN('heizregelung|v1|eff') + ')',
           t.every(x => !/undefined/.test(x) && x.indexOf('|') < 0) && BN('heizregelung|v1|eff') === 'Heizregelung (Comfort/Efficiency) (heizregelung · v1 · eff)' && /^Quiet-Freigabe/.test(BN('quiet_freigabe|v2')), t.join(' ; '));
+}
+// ================================================================== (fen) Fenster offen und selbsttätige Übernahme (28.12.2026)
+console.log('--- (fen) Fenster offen, Automatik');
+{
+    E.FENSTER.sturzK = FEN_K;
+    const lauf = (n, f, o) => runSeq(n, i => inp(T0 + i * MIN, Object.assign({rooms: rooms(f(i))}, o || {})));
+    const fen = (R, i, id) => R.outs[i].d.rooms.find(r => r.id === (id || 'ki_unten')).fenster, bed = (R, i) => R.outs[i].d.roomBelowBed.length + R.outs[i].d.raum.bedL.length;
+    // Verlauf wie am 28.12.: 21 °C, ab Minute 60 -0,8 K/h bis 19,4, ab Minute 240 wieder waermer
+    const A = lauf(400, i => ({ki_unten: i < 60 ? 21 : i < 180 ? 21 - (i - 60) * 0.8 / 60 : i < 240 ? 19.4 : Math.min(21, 19.4 + (i - 240) * 0.02)}));
+    check('fen1 Fall 0,8 K/h: Fenster ab 0,6 K, unter Minimum kein Bedarf; Ende bei 0,3 K unter dem Wert davor', !fen(A, 100) && fen(A, 106) && fen(A, 200) && bed(A, 200) === 0 && fen(A, 300) && !fen(A, 310), [100, 106, 200, 300, 310].map(i => fen(A, i)).join());
+    const B = lauf(400, i => ({ki_unten: i < 60 ? 20.6 : 20.6 - (i - 60) * 0.4 / 60}));
+    check('fen2 Auskühlen 0,4 K/h ist kein Fenster: der Raum bleibt Bedarf', B.outs.every((o, i) => !fen(B, i)) && bed(B, 399) === 2, String(bed(B, 399)));
+    const C = lauf(500, i => ({ki_unten: i < 60 ? 21 : 19}));
+    check('fen3 bleibt der Raum kalt, zählt er nach 6 h wieder als Bedarf', fen(C, 419) && bed(C, 419) === 0 && !fen(C, 425) && bed(C, 425) === 2, [bed(C, 419), bed(C, 425)].join());
+    const D = lauf(500, i => ({ki_unten: i < 60 ? 21 : i < 300 ? 19.9 : 19}));
+    check('fen4 zweiter Sturz in der Pause: die 6 h beginnen neu', fen(D, 499), '');
+    const F = lauf(200, i => ({ki_unten: i < 60 ? 24 : 22.2}));
+    check('fen5 Abkühlen von oberhalb des Maximums (Sonne) ist kein Fenster', !fen(F, 199), '');
+    const G = lauf(200, i => ({ki_unten: i < 60 ? 21 : 19}), {shift: -1});
+    check('fen6 −1 K endet weiter bei einem kalten Raum, auch mit offenem Fenster', G.outs.slice(60).some(o => o.ende && o.ende.raum_offset), '');
+    const J = runSeq(100, i => inp(T0 + i * MIN, {rooms: rooms({ki_unten: i < 60 ? 21 : 19})})), K = E.step(JSON.parse(JSON.stringify(J.S)), inp(T0 + 100 * MIN, {rooms: rooms({ki_unten: 19})}), cfg);
+    check('fen7 der Zustand übersteht einen Neustart', K.d.rooms.find(r => r.id === 'ki_unten').fenster === true, '');
+
+    const NC = T0 + 600 * MIN, P = (o) => { const p = Object.assign({id: 'raum_offset@a', rule: 'raum_offset', ver: 10, art: 'befehl', ts: NC - MIN, bis: NC + 60 * MIN, cmd: {name: 'SetZ1HeatRequestTemperature', topic: E.WHITELIST.SetZ1HeatRequestTemperature.topic, value: -1}, von: 0, was: '0 -> -1', groesse: 'shift', maxDauerMin: 360}, o || {}); p.sum = E.checksum(p); return p; };
+    const ctx = (p, o) => Object.assign({now: NC, enabled: true, knoten: true, rules: ['raum_offset'], auto: ['raum_offset'], eng: {ts: NC, prop: p, locks: {}}, plant: {q: 3, shift: 0, hpAge: 0.3, block: 0, heatMode: 0, z1Sensor: 0}, cfg: cfg}, o || {});
+    const T = (c, A) => E.applyTick(A || E.newApply(), c), a1 = T(ctx(P()));
+    check('auto1 Vorschlag wird im Takt ohne Klick gesendet, genau ein Befehl, mit Frist und Rückweg auf 0', a1.send.length === 1 && a1.send[0].payload === '-1' && /Automatik/.test(a1.send[0].source) && a1.log[0].auto === true && a1.A.ak.shift.von === 0 && a1.A.ak.shift.bis === NC + 360 * MIN, JSON.stringify(a1.log));
+    const a2 = T(ctx(P(), {now: NC + 15000, plant: {q: 3, shift: -1, hpAge: 0.3, block: 0, heatMode: 0, z1Sensor: 0}}), a1.A);
+    check('auto2 bestätigt; endet der Grund, geht sie von selbst zurück', a2.send.length === 0 && a2.A.ak.shift.bestaetigt && (() => { const z = T(ctx(null, {now: NC + 60 * MIN, eng: {ts: NC + 60 * MIN}, endReason: {raum_offset: 'Bedarf'}, plant: {shift: -1, hpAge: 0.3, block: 0}}), a2.A); return z.send.length === 1 && z.send[0].payload === '0'; })(), '');
+    const nein = {
+        'ohne auto': ctx(P(), {auto: []}), 'auto fehlt': ctx(P(), {auto: undefined}), 'Hauptschalter aus': ctx(P(), {enabled: false}), 'Regel nicht frei': ctx(P(), {rules: []}), 'andere Regel': ctx(P({rule: 'quiet_freigabe'})),
+        'Notbremse': ctx(P(), {plant: {shift: 0, hpAge: 0.3, block: 1, heatMode: 0, z1Sensor: 0}}), 'alte Daten': ctx(P(), {plant: {shift: 0, hpAge: 9, block: 0, heatMode: 0, z1Sensor: 0}}),
+        '−2 K von Hand': ctx(P({von: -2}), {plant: {shift: -2, hpAge: 0.3, block: 0, heatMode: 0, z1Sensor: 0}}), '−1 K von Hand': ctx(P({von: -1, cmd: {name: 'SetZ1HeatRequestTemperature', topic: E.WHITELIST.SetZ1HeatRequestTemperature.topic, value: 0}}), {plant: {shift: -1, hpAge: 0.3, block: 0, heatMode: 0, z1Sensor: 0}}),
+        'Wert −2': ctx(P({cmd: {name: 'SetZ1HeatRequestTemperature', topic: E.WHITELIST.SetZ1HeatRequestTemperature.topic, value: -2}}))};
+    const falsch = Object.keys(nein).filter(k => { const r = T(nein[k]); return r.send.length || r.log.length || r.toast; });
+    check('auto3 kein Befehl und keine Meldung: ' + Object.keys(nein).join(', '), !falsch.length, falsch.join());
+    const V = E.newApply(); V.verworfen = ['raum_offset@a']; const L = E.newApply(); L.day = E.ymd(NC); L.n = E.APPLY.proTag;
+    check('auto4 verworfener Vorschlag und Tageslimit: kein Befehl', !T(ctx(P()), V).send.length && !T(ctx(P()), L).send.length, '');
+
+    // Luecken aus der zweiten Meinung vom 28.12.2026
+    const cp = x => JSON.parse(JSON.stringify(x)), S = r => r.send.map(x => x.payload).join(), pl = o => Object.assign({q: 3, shift: 0, hpAge: 0.3, block: 0, heatMode: 0, z1Sensor: 0}, o), tk = (A, min, o, c) => T(ctx(null, Object.assign({now: NC + min * MIN, eng: {ts: NC + min * MIN}, plant: pl(o)}, c || {})), cp(A));
+    const off = T(ctx(P())).A, best = tk(off, 0.3, {shift: -1}).A, neinW = {'Schalter aus': tk(off, 2, {}, {enabled: false}), 'fremder Wert': tk(off, 2, {shift: 1}), 'anderer Heizmodus': tk(off, 2, {heatMode: 1}), 'alte Daten': tk(off, 2, {hpAge: 60}), 'Störung': tk(off, 2, {err: 'H23'})};
+    check('zm1 Wiederholung: normal ja, sonst nicht (' + Object.keys(neinW).join(', ') + '); fremder Wert und Schalter aus beenden den offenen Befehl', S(tk(off, 2, {})) === '-1' && Object.keys(neinW).every(k => !neinW[k].send.length) && !neinW['fremder Wert'].A.pending && !neinW['fremder Wert'].A.ak.shift && !neinW['Schalter aus'].A.pending && !!neinW['alte Daten'].A.pending, Object.keys(neinW).map(k => S(neinW[k])).join());
+    check('zm1b nach 30 min ohne gültige Daten verfällt der Befehl, statt später noch gesendet zu werden', (() => { const r = tk(off, 31, {hpAge: 60}); return !r.send.length && !r.A.pending; })(), '');
+    const rs = o => S(E.applyRequest(cp(best), {topic: 'zuruecksetzen', payload: {}}, ctx(null, {now: NC + 30 * MIN, eng: {ts: NC + 30 * MIN}, plant: pl(Object.assign({shift: -1}, o))})));
+    check('zm2 Zurücksetzen: normal ja, bei Störung, alten Daten und anderem Heizmodus nicht; der automatische Rückweg wartet bei anderem Heizmodus', rs({}) === '0' && !rs({err: 'H23'}) && !rs({hpAge: 60}) && !rs({heatMode: 1}) && !tk(best, 420, {shift: -1, heatMode: 1}).send.length && S(tk(best, 420, {shift: -1})) === '0', '');
+    const hl = {halten: {raum_offset: 'Vorausschau'}};
+    check('zm3 "halten" verlängert die 6 h, aber höchstens auf 25 h', !tk(best, 420, {shift: -1}, hl).send.length && S(tk(best, 1501, {shift: -1}, hl)) === '0', '');
+    let W4 = off, n4 = 1; [1.5, 3, 4.5].forEach(m => { const r = tk(W4, m, {}); W4 = r.A; n4 += r.send.length; });
+    const voll = E.newApply(); voll.day = E.ymd(NC); voll.ns = E.APPLY.sendeProTag;
+    check('zm4 Wiederholungen und Rückwege zählen: 3 gesendet = 3 gezählt; bei 12 keine neue Übernahme, der Rückweg geht weiter', n4 === 3 && W4.ns === 3 && !T(ctx(P()), voll).send.length && (() => { const b = cp(best); b.day = E.ymd(NC + 420 * MIN); b.ns = 12; const r = T(ctx(null, {now: NC + 420 * MIN, eng: {ts: NC + 420 * MIN}, plant: pl({shift: -1})}), b); return S(r) === '0' && r.A.ns === 13; })(), n4 + '/' + W4.ns);
+    let W5 = off; [1.5, 3, 4.5].forEach(m => { W5 = tk(W5, m, {shift: null}).A; });
+    const spaet = [W4, W5].map(A => tk(A, 6, {shift: -1}).A);
+    check('zm5 Zielwert erst nach dem Timeout: Übernahme gilt als bestätigt, der Rückweggrund wirkt; nach 30 min gehört der Wert einem anderen', spaet.every(A => A.ak.shift && A.ak.shift.bestaetigt && S(tk(A, 20, {shift: -1}, {endReason: {raum_offset: 'Bedarf'}})) === '0') && !tk(W4, 40, {shift: -1}).A.ak.shift, '');
+
+    // Pause nach Handeingriff, Start-Beobachtung (28.12.2026)
+    const TA = (A, c) => T(ctx(P(), c), A), sauber = T(ctx(null), E.newApply()).A;
+    const h1 = T(ctx(null, {now: NC - MIN, eng: {ts: NC - MIN}, plant: pl({shift: -1})}), T(ctx(null, {now: NC - 2 * MIN, eng: {ts: NC - 2 * MIN}, plant: pl({})}), E.newApply()).A), h2 = T(ctx(null, {now: NC - 0.5 * MIN, eng: {ts: NC - 0.5 * MIN}, plant: pl({})}), cp(h1.A));
+    check('zh1 Verschiebung ohne eigenen Befehl geändert: die Automatik pausiert 12 h (auch wenn der Wert wieder auf 0 steht) und meldet es', h1.A.hand === NC - MIN && /pausiert bis/.test(h1.toast.text) && !TA(cp(h2.A)).send.length && S(TA(Object.assign(cp(h2.A), {hand: NC - 721 * MIN}))) === '-1', JSON.stringify(h1.toast));
+    const h3 = tk(best, 60, {shift: 1}), h4 = E.applyRequest(cp(best), {topic: 'zuruecksetzen', payload: {}}, ctx(null, {now: NC + 30 * MIN, eng: {ts: NC + 30 * MIN}, plant: pl({shift: -1})}));
+    check('zh2 laufende Übernahme von außen überstimmt oder von Hand zurückgesetzt: ebenfalls Pause; der eigene Rückweg pausiert nicht', !!h3.A.hand && !!h4.A.hand && (() => { const r = tk(best, 420, {shift: -1}), q = tk(r.A, 421, {shift: 0}); return S(r) === '0' && !q.A.hand && !q.A.ak.shift; })(), '');
+    check('zh3 nach Start oder Deploy 15 min nur beobachten, danach normal; ein Klick geht sofort', !TA(cp(sauber), {start: NC - 5 * MIN}).send.length && S(TA(cp(sauber), {start: NC - 16 * MIN})) === '-1', '');
+
+    // v11 (29.12.2026): zweiter Schritt auf −2 K. Geschlossener Kreis aus Maschine und Übernahme; die Anlage folgt dem Befehl in der nächsten Minute
+    const kreis = (n, warm, o) => { let Z = (o || {}).S0 || null, A = E.newApply(), sh = 0, dk = null; const L = [], opt = o || {};
+        for (let i = 0; i < n; i++) {
+            const now = T0 + i * MIN; if (opt.hand && i === opt.hand) { sh = -1; }
+            const r = E.step(Z, inp(now, Object.assign({soll: 34 + sh, sollKurve: 34, vl: 33 + sh, rl: 30, at: 6, shift: sh, rooms: rooms(warm(i))}, opt.inp || {})), opt.cfg || cfg); Z = r.S; dk = r.d.vsDk;
+            const q = E.applyTick(A, ctx(r.prop, {now: now + 1000, eng: {ts: now, prop: r.prop, locks: r.locks}, endReason: r.ende, halten: r.halten, plant: pl({shift: sh})})); A = q.A;
+            q.send.forEach(x => { sh = Number(x.payload); L.push([i, sh]); });
+        } return {L: L, A: A, sh: sh, vsDk: dk}; };
+    const zuWarm = () => ({ki_oben: 23, ki_unten: 21, schlaf: 22.6}), k1 = kreis(560, zuWarm), k1L = k1.L;
+    check('k2a Überschuss bleibt: erst −1 K, frühestens 2 h später −2 K, beides in Schritten von 1 K, nie tiefer; 6 h nach dem ersten Schritt in einem Befehl auf 0',
+          k1L.length >= 3 && k1L[0][1] === -1 && k1L[1][1] === -2 && k1L[1][0] - k1L[0][0] >= 120 && k1L[1][0] - k1L[0][0] <= 135 && k1L[2][1] === 0 && Math.abs(k1L[2][0] - k1L[0][0] - 360) <= 2, JSON.stringify(k1L));
+    const k2 = kreis(420, i => ({ki_oben: 23, ki_unten: i < 190 ? 21 : Math.max(19.6, 21 - (i - 190) * 0.01), schlaf: 22.6})), kalt2 = 190 + 82;
+    check('k2b ein Raum kühlt aus (0,6 K/h) und erreicht fast sein Minimum: von −2 K direkt auf 0, vor Ablauf der 6 h', k2.L.length === 3 && k2.L[1][1] === -2 && k2.L[2][1] === 0 && k2.L[2][0] >= kalt2 && k2.L[2][0] <= kalt2 + 20, JSON.stringify(k2.L));
+    const k3 = kreis(400, i => i < 150 ? zuWarm() : {ki_oben: 23, ki_unten: 21, schlaf: 21.9});
+    check('k2c Überschuss endet nach dem ersten Schritt: es bleibt bei −1 K', k3.L.every(x => x[1] !== -2) && k3.L[0][1] === -1, JSON.stringify(k3.L));
+    const k4 = kreis(500, zuWarm, {hand: 30});
+    check('k2d −1 K von Hand wird nicht vertieft und nicht zurückgestellt', !k4.L.length && k4.sh === -1, JSON.stringify(k4.L));
+    const k5 = kreis(350, zuWarm, {cfg: E.mergeCfg({rules: {raum_offset: {minusMaxK: 1}}})}), k6 = kreis(350, zuWarm, {inp: {}, cfg: E.mergeCfg({rules: {raum_offset: {minVlC: 33}}})});
+    check('k2e minusMaxK 1 = wie bis v10; die Untergrenze des Soll-Vorlaufs gilt auch für den zweiten Schritt', JSON.stringify(k5.L.map(x => x[1])) === '[-1]' && JSON.stringify(k6.L.map(x => x[1])) === '[-1]', JSON.stringify([k5.L, k6.L]));
+    const P2 = P({id: 'raum_offset@b', von: -1, cmd: {name: 'SetZ1HeatRequestTemperature', topic: E.WHITELIST.SetZ1HeatRequestTemperature.topic, value: -2}});
+    const z2 = (min, A) => { const p = Object.assign({}, P2, {bis: NC + 900 * MIN}); p.sum = E.checksum(p); return T(ctx(p, {now: NC + min * MIN, eng: {ts: NC + min * MIN, prop: p, locks: {}}, plant: pl({shift: -1})}), cp(A)); };
+    const g2 = z2(130, best), ohne = cp(best); delete ohne.ak.shift.auto;
+    check('k2f zweiter Schritt: Rückweg bleibt 0 mit der Frist des ersten; kein zweiter Schritt in der letzten Stunde, über einer geklickten oder ohne eigene Übernahme', S(g2) === '-2' && g2.A.ak.shift.von === 0 && g2.A.ak.shift.auto === true && g2.A.ak.shift.bis === best.ak.shift.bis && !z2(310, best).send.length && !z2(130, ohne).send.length && !z2(130, sauber).send.length, JSON.stringify(g2.A.ak.shift));
+    let W6 = g2.A; [131.6, 133.2, 134.8].forEach(m => { W6 = tk(W6, m, {shift: -1}).A; });
+    check('k2g zweiter Schritt nie bestätigt: es bleibt die Übernahme mit −1 K, der Rückweg nach 6 h geht auf 0', W6.ak.shift && W6.ak.shift.value === -1 && !W6.pending && S(tk(W6, 361, {shift: -1})) === '0', JSON.stringify(W6.ak));
+
+    // v12 (29.12.2026, Befund der Dashboard-Prüfung): die Vorausschau verlängerte die 6 h der Absenkung bis auf 25 h
+    const mild = {vs: Object.assign(vsx(Array.from({length: 26}, (x, h) => h ? 14 : 6)), {quelle: 'fahrplan', n: 26})}, k7 = kreis(900, zuWarm, {inp: mild, S0: seedS(6)}), k7a = k7.L[0][0];
+    check('k3a Milderung erwartet (Vorausschau will dieselbe Absenkung): trotzdem 6 h nach dem ersten Schritt von −2 K auf 0', k7.L[1][1] === -2 && k7.L[2] && k7.L[2][1] === 0 && Math.abs(k7.L[2][0] - k7a - 360) <= 2 && k7.vsDk <= -2, JSON.stringify([k7.L, k7.vsDk]));
+    const VWr = require('./engine_view.js'), karte = (p, A) => VWr.build({now: NC + 130 * MIN, last: {t: NC + 130 * MIN, res: [], anl: {}, prop: p}, S: {born: T0, rules: {}, sc: E.newState(T0).sc}, V: {}, AP: Object.assign({rules: ['raum_offset'], knoten: true}, cp(A)), enabled: true, cfg: cfg}).card.prop.rueck;
+    check('k3b Karte beim zweiten Schritt: zurück auf 0 K zur Frist des ersten; ohne laufende Übernahme wie bisher', karte(P2, best) === 'automatisch zurück auf Verschiebung 0 K, spätestens um ' + E.hhmm(best.ak.shift.bis) && /zurück auf Verschiebung 0 K, spätestens nach 6 h$/.test(karte(P(), sauber)), karte(P2, best) + ' | ' + karte(P(), sauber));
 }
 console.log('\nERGEBNIS engine_sim: ' + oks + ' OK, ' + fails + ' FAIL');
     process.exit(fails ? 1 : 0);
