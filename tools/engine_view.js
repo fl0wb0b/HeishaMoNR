@@ -308,17 +308,19 @@ var ENGVIEW = (function (E) {
         ['quiet', 'shift', 'hc'].forEach(function (g) { var a = akL[g]; if (a && !(AP.pending && (AP.pending.g || E.gOfCmd(AP.pending.name)) === g)) { st.push({t: 'Übernommen ' + hm(a.ts) + ': ' + zielTxt(a.name, a.value) + (a.einmal ? ' · Normalzustand' : (a.bis ? ' · zurück auf ' + vonTxt(a) + ' um ' + hm(a.bis) : ' · zurück auf ' + vonTxt(a))), c: a.rueckFehl ? 'bad' : (a.bestaetigt ? 'ok' : 'warn')}); } });
         if (!en) { st.push({t: 'Übernahme gesperrt', c: 'lock'}); }
         else if (!knoten) { st.push({t: 'Übernahme gesperrt: Sendeknoten deaktiviert', c: 'lock'}); }
-        else { st.push({t: rel.length ? 'Übernahme frei: ' + rel.map(function (x) { return (E.RULE[x] && E.RULE[x].kachel) || x; }).join(', ') + ' · heute ' + heute + '/' + E.APPLY.proTag : 'Übernahme frei: keine Regel', c: rel.length ? 'ok' : 'mute'}); }
+        else { st.push({t: rel.length ? 'Übernahme frei: ' + rel.map(function (x) { return (E.RULE[x] && E.RULE[x].kachel) || x; }).join(', ') + (Array.isArray(AP.auto) && AP.auto.length ? ' · selbsttätig ab 0 K: ' + AP.auto.map(function (x) { return (E.RULE[x] && E.RULE[x].kachel) || x; }).join(', ') + (AP.hand && now - AP.hand < E.APPLY.handPauseMin * 60000 ? ' (Pause bis ' + E.hhmm(AP.hand + E.APPLY.handPauseMin * 60000) + ')' : '') : '') + ' · heute ' + heute + '/' + E.APPLY.proTag : 'Übernahme frei: keine Regel', c: rel.length ? 'ok' : 'mute'}); }
         var alInfo = AP.alarm && (AP.alarm.stufe === 'info' || / wurde von außen auf /.test(AP.alarm.text));   // fremde Aenderung = Betrieb, kein Fehler (alter Zustand ohne stufe: am Text erkannt)
         if (AP.alarm && !(alInfo && now - AP.alarm.ts > 12 * 60 * MIN)) { st.push({t: AP.alarm.text, c: alInfo ? 'mute' : 'bad'}); }
         if (verw) { st.push({t: 'verworfen: ' + p.was, c: 'mute'}); }
         var card = {status: st, prop: null, knopf: {ok: false, text: 'Übernehmen', grund: 'kein Vorschlag'}, reset: Object.keys(akL).length > 0, enabled: en, verworfen: verw ? p.id : null, leer: null};
         if (p && !verw) {
             var R = E.RULE[p.rule] || {}, cr = cfg.rules[p.rule] || {}, hinweis = p.art === 'hinweis', von = zielTxt(p.cmd.name, p.von), maxD = have(p.maxDauerMin) ? p.maxDauerMin : cr.maxDauerMin;
+            var a0 = akL[E.gOfCmd(p.cmd.name)], fort = E.fortsetzung(a0, p);                                    // zweiter Schritt: Ausgangswert und (Heizkurve) Frist des ersten
+            if (fort) { von = zielTxt(p.cmd.name, a0.von); }
             card.prop = {id: p.id, sum: p.sum, rule: p.rule, name: R.kurz || p.rule, c: COL[p.rule] || '#1976d2', hinweis: hinweis, was: p.was, warum: p.warum,
-                         befehl: p.cmd.name + ' = ' + p.cmd.value, ziel: zielTxt(p.cmd.name, p.cmd.value) + (have(p.von) ? ' (jetzt ' + von + ')' : ''),
+                         befehl: p.cmd.name + ' = ' + p.cmd.value, ziel: zielTxt(p.cmd.name, p.cmd.value) + (have(p.von) ? ' (jetzt ' + zielTxt(p.cmd.name, p.von) + ')' : ''),
                          seit: hm(p.ts), bis: hm(p.bis), erwartung: ohneKlammern(p.erwartung), erwartungLang: p.erwartung,
-                         rueck: hinweis ? 'von Hand (Saisoneinstellung)' : (p.einmal ? 'keiner: ' + zielTxt(p.cmd.name, p.cmd.value) + ' ist der Normalzustand' : (have(maxD) ? 'automatisch zurück auf ' + von + ', spätestens nach ' + E.de(maxD / 60, 0) + ' h' : 'kein automatischer · „Zurücksetzen“ stellt ' + von + ' wieder her')),
+                         rueck: hinweis ? 'von Hand (Saisoneinstellung)' : (p.einmal ? 'keiner: ' + zielTxt(p.cmd.name, p.cmd.value) + ' ist der Normalzustand' : (have(maxD) ? 'automatisch zurück auf ' + von + (fort && a0.bis && E.WHITELIST[p.cmd.name].heizkurve ? ', spätestens um ' + hm(a0.bis) : ', spätestens nach ' + E.de(maxD / 60, 0) + ' h') : 'kein automatischer · „Zurücksetzen“ stellt ' + von + ' wieder her')),
                          rueckweg: p.rueckweg};
             card.knopf = knopfOf(p, AP, en, knoten, rel, now);
         } else {

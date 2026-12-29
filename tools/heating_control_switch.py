@@ -166,6 +166,9 @@ AT_JS = r"""// Heizregelung nach Aussentemperatur (07.11.2026, Kevin): faellt di
 // mit strenger Zaehlung 20 Wechsel, hoechstens 2 am Tag, kuerzester Abstand 4,9 h.
 // Vorrang der Klick-Uebernahmen (Kimi-Pruefung 08.11.): laeuft eine Uebernahme der Heizregelung, stellt die Automatik nichts und wartet (ein Protokolleintrag),
 // bis sie endet; laeuft eine Uebernahme der Quiet-Stufe, bleibt Quiet 3 weg.
+// Seit 28.12.2026: waehrend des Abtauens oder ohne gueltigen Aussenwert wird nichts angefordert oder wiederholt; ein faelliger Wechsel folgt mit dem ersten
+// gueltigen Wert danach, wenn die Lage noch gilt. Erledigt ist eine Lage erst, wenn Heizregelung UND Quiet gemeldet waren (Quiet zaehlt bei einer
+// Klick-Uebernahme der Quiet-Stufe als erledigt); wiederholt wird nur, was noch nicht gemeldet war, hoechstens 3 Versuche insgesamt.
 // Ausgaenge: [Heizregelung Befehl, gemeinsamer Weg (Quiet), Protokoll, Schalter, Textzeile]
 var now = Date.now(), MIN = 60000, HALTEN = 30, WIEDER = 10, VERSUCHE = 3, ABSTAND = 120, WER = 'Heizregelung nach Außentemperatur';
 var A = global.get('HC_AT', 'file') || {on: false};
@@ -185,14 +188,16 @@ function txt() {                                                                
     if (A.wartet && ueb('hc', 'SetHeatingControl')) { return s + ziel(A.cand) + ' wartet: der Optimierer hat die Heizregelung übernommen'; }
     if (v) { return s + ziel(A.cand) + ' angefordert ' + hm(v.ts) + (v.n > 1 ? ' (Versuch ' + v.n + ')' : ''); }
     var a = A.seit + HALTEN * MIN, b = A.letzteTs ? A.letzteTs + ABSTAND * MIN : 0;   // fruehestens: 30 min am Stueck und 2 h Abstand
+    if (gueltig === false && now >= Math.max(a, b)) { return s + ziel(A.cand) + ' wartet: ' + (global.get('TOP26_Defrosting_State') === 1 ? 'Abtauen läuft' : 'kein Außenwert'); }
     return s + (b > a ? 'stellt frühestens ' + hm(b) + ' auf ' + ziel(A.cand) + ' (2 h Abstand)' : 'stellt um ' + hm(a) + ' auf ' + ziel(A.cand));
 }
 function anfordern(kalt, at) {                                                       // Heizregelung an den Schalter-Befehl, dazu Quiet 0 (kalt, V1 14.11.) bzw. Quiet 3 (warm); liefert die Protokollzeile
-    out[0] = {payload: kalt ? '0' : '1', source: 'Außentemperatur', topic: WER};
-    var zeile = (kalt ? 'Comfort' : 'Efficiency') + ' angefordert', qz = kalt ? 0 : 3;
-    var q = Number(global.get('TOP18_Quiet_Mode_Level')), MQ = global.get('MQTT', 'file') || {};
+    if (!A.versuch.hc) { out[0] = {payload: kalt ? '0' : '1', source: 'Außentemperatur', topic: WER}; }
+    var zeile = (kalt ? 'Comfort' : 'Efficiency') + (A.versuch.hc ? ' schon gemeldet' : ' angefordert'), qz = kalt ? 0 : 3;
+    var q = global.get('TOP18_Quiet_Mode_Level'), MQ = global.get('MQTT', 'file') || {};
     if (ueb('quiet', 'SetQuietMode')) { zeile += '; Quiet ' + qz + ' nicht gesendet: der Optimierer hat Quiet übernommen'; }
     else if (q === qz) { zeile += '; Quiet steht schon auf ' + qz + ', nichts gesendet'; }
+    else if (A.versuch.q) { zeile += '; Quiet ' + qz + ' war schon gemeldet, nichts gesendet'; }   // inzwischen von anderer Seite verstellt: nicht erzwingen
     else if (MQ.block_active === 1) { zeile += '; Quiet ' + qz + ' nicht gesendet: alle MQTT-Befehle sind gesperrt'; }
     else if (MQ.message_limit !== undefined && MQ.messages_today >= MQ.message_limit) { zeile += '; Quiet ' + qz + ' nicht gesendet: Tagesbudget für MQTT-Befehle aufgebraucht'; }
     else { out[1] = {topic: 'panasonic_heat_pump/commands/SetQuietMode', payload: String(qz), source: 'Außentemperatur'}; zeile += '; Quiet ' + qz + ' gesendet'; }
@@ -210,19 +215,24 @@ if (msg.topic === 'schalter') {
     var raw = global.get('TOP14_Outside_Temp'), at = (raw === null || raw === undefined || raw === '') ? NaN : Number(raw);
     var gueltig = A.on && isFinite(at) && global.get('TOP26_Defrosting_State') !== 1;
     var z = gueltig ? (at <= 2 ? 'kalt' : (at >= 4 ? 'warm' : null)) : null;
-    if (A.versuch && global.get('HEATING_CONTROL') === (A.versuch.lage === 'kalt' ? 0 : 1)) { A.erledigt = A.versuch.lage; A.erledigtTs = now; A.versuch = null; A.abbruch = false; }   // von HeishaMon gemeldet: Lage erledigt (auch wenn die Temperatur inzwischen wieder wechselt)
+    var w = A.versuch, wk = w && w.lage === 'kalt';
+    if (w) {                                                                         // je Groesse merken, dass HeishaMon den Zielwert gemeldet hat
+        w.hc = w.hc || global.get('HEATING_CONTROL') === (wk ? 0 : 1);
+        w.q = w.q || global.get('TOP18_Quiet_Mode_Level') === (wk ? 0 : 3) || !!ueb('quiet', 'SetQuietMode');
+        if (w.hc && w.q) { A.erledigt = w.lage; A.erledigtTs = now; A.versuch = null; A.abbruch = false; }   // beides gemeldet: Lage erledigt (auch wenn die Temperatur inzwischen wieder wechselt)
+    }
     if (z && z !== A.cand) { A.cand = z; A.seit = now; A.wartet = false; }
     else if (gueltig && !z && A.cand && A.cand !== A.erledigt && !(A.versuch && A.versuch.lage === A.cand)) { A.seit = now; }   // 3 °C, solange noch nicht angefordert: die 30 min beginnen neu
-    if (A.on && A.cand && A.cand !== A.erledigt && now - A.seit >= HALTEN * MIN) {
+    if (gueltig && A.cand && A.cand !== A.erledigt && now - A.seit >= HALTEN * MIN) {
         var kalt = A.cand === 'kalt', v = A.versuch && A.versuch.lage === A.cand ? A.versuch : null;
-        if (ueb('hc', 'SetHeatingControl')) {                                        // Klick-Uebernahme hat Vorrang: nichts stellen, einmal protokollieren
+        if (!(v && v.hc) && ueb('hc', 'SetHeatingControl')) {                                        // Klick-Uebernahme hat Vorrang: nichts stellen, einmal protokollieren
             if (!A.wartet) { A.wartet = true; A.versuch = null; out[2] = {topic: WER, payload: 'Außen ' + at + ' °C: ' + (kalt ? 'Comfort' : 'Efficiency') + ' wäre dran, aber der Optimierer hat die Heizregelung übernommen – nichts gestellt, die Automatik wartet, bis die Übernahme endet'}; }
         } else {
             A.wartet = false;
             if (!v && A.letzteTs && now - A.letzteTs < ABSTAND * MIN) { /* 2 h Abstand zum letzten Wechsel: warten */ }
-            else if (!v) { A.versuch = {lage: A.cand, ts: now, n: 1}; A.letzteTs = now; out[2] = {topic: WER, payload: 'Außen ' + at + ' °C seit ' + HALTEN + ' min: ' + anfordern(kalt, at)}; }
+            else if (!v) { A.versuch = {lage: A.cand, ts: now, n: 1}; A.letzteTs = now; A.erledigt = null; out[2] = {topic: WER, payload: 'Außen ' + at + ' °C seit ' + HALTEN + ' min: ' + anfordern(kalt, at)}; }
             else if (now - v.ts >= WIEDER * MIN) {
-                if (v.n >= VERSUCHE) { A.erledigt = A.cand; A.erledigtTs = now; A.versuch = null; A.abbruch = true; out[2] = {topic: WER, payload: (kalt ? 'Comfort' : 'Efficiency') + ' nach ' + VERSUCHE + ' Versuchen nicht gemeldet, Automatik wartet auf den nächsten Wechsel'}; }
+                if (v.n >= VERSUCHE) { A.erledigt = A.cand; A.erledigtTs = now; A.versuch = null; A.abbruch = true; out[2] = {topic: WER, payload: [v.hc ? '' : (kalt ? 'Comfort' : 'Efficiency'), v.q ? '' : 'Quiet ' + (kalt ? 0 : 3)].filter(Boolean).join(' und ') + ' nach ' + VERSUCHE + ' Versuchen nicht gemeldet, Automatik wartet auf den nächsten Wechsel'}; }
                 else { v.n++; v.ts = now; out[2] = {topic: WER, payload: 'Versuch ' + v.n + ': ' + anfordern(kalt, at)}; }
             }
         }

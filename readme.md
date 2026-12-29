@@ -42,7 +42,7 @@ Die übrigen Optimierer-Seiten zeigen Verläufe und Raumlage (Optimierung), eine
 Regler wie der von Lambda arbeiten mit einer modifizierten Außentemperatur aus Historie und Wettervorhersage, beziehen die Räume ein und begrenzen die Leistung. Die Panasonic kennt so etwas nicht. Sie bietet nur grobe Hebel: die Verschiebung der Heizkurve in ganzen Grad, die Quiet-Stufe 0–3 als harten Leistungsdeckel und die Heizregelung Comfort/Efficiency. Der Optimierer bildet die drei Ideen mit genau diesen Hebeln nach:
 
 - **Außentemperatur-Vorausschau:** Die Vorhersage geht als Bedarfsänderung in die Regel „Vorausschau“ ein, bereinigt um den gewöhnlichen Tagesgang.
-- **Raumeinfluss:** Die Räume verschieben die Heizkurve um höchstens ±1 K.
+- **Raumeinfluss:** Die Räume verschieben die Heizkurve um höchstens +1 K nach oben und in zwei Schritten bis −2 K nach unten.
 - **Leistungsdeckel:** Quiet-Stufe und Heizregelung geben Leistung frei, wenn Bedarf besteht, und deckeln sie, wenn keiner besteht.
 
 Dabei gelten die gemessenen Eigenheiten der Anlage: Der Soll ändert sich nur ganzzahlig im 5-Minuten-Raster, die Anlage stoppt bei Vorlauf = Soll +3,0 bis +3,25 K und startet bei etwa Soll −3,25 K mit rund 9 min Verzug. Jede Regel muss das berücksichtigen, sonst erzeugt sie Takte.

@@ -198,7 +198,9 @@ ck('Meldet HeishaMon den Modus (z. B. nach Handschaltung), ist die Lage erledigt
 atReset(); at('schalter', true); o = run(60, null);
 ck('Fuehlerwert null (nicht 0 °C): nichts', out(o, 0).length === 0, '');
 atReset(); at('schalter', true); o = run(20, 1); g.TOP26_Defrosting_State = 1; o = o.concat(run(15, 5)); g.TOP26_Defrosting_State = 0;
-ck('Abtauen: Fuehlersprung auf 5 °C waehrend des Abtauens zaehlt nicht, die kalte Lage laeuft weiter (Comfort nach 30 min), kein Efficiency', out(o, 0).length === 1 && out(o, 0)[0].payload === '0', JSON.stringify(out(o, 0)));
+ck('Abtauen: Fuehlersprung auf 5 °C waehrend des Abtauens zaehlt nicht, und angefordert wird erst danach (28.12.: bis dahin mitten im Abtauen)', out(o, 0).length === 0 && out(o, 1).length === 0, JSON.stringify(out(o, 0)));
+o = run(1, 1);
+ck('... Abtauen vorbei, weiter 1 °C: der aufgeschobene Wechsel kommt im naechsten Takt', out(o, 0).length === 1 && out(o, 0)[0].payload === '0', JSON.stringify(out(o, 0)));
 atReset(); at('schalter', true); o = run(31, 1); at('schalter', false); at('schalter', true); o = run(60, 1);
 ck('Aus- und wieder Einschalten loescht den 2-h-Abstand nicht: 1 h nach dem Wechsel keine neue Anforderung (Kimi 07.11.)', out(o, 0).length === 0, JSON.stringify(out(o, 0)));
 o = run(60, 1);
@@ -230,6 +232,43 @@ atReset({TOP18_Quiet_Mode_Level: 3, HEATING_CONTROL: 1}); at('schalter', true); 
 ck('V1: HeishaMon meldet Comfort nicht: Versuch 1 sendet Quiet 0', out(o, 1).length === 1 && out(o, 1)[0].payload === '0', JSON.stringify(out(o, 1)));
 g.TOP18_Quiet_Mode_Level = 0; o = run(10, 1, false);
 ck('V1: ... Versuch 2 nach 10 min: Quiet steht inzwischen auf 0, kein zweiter Quiet-Befehl', out(o, 0).length === 1 && out(o, 1).length === 0 && /Versuch 2: Comfort angefordert; Quiet steht schon auf 0/.test(out(o, 2)[0].payload), JSON.stringify(out(o, 2)));
+// ---------- 28.12.2026: kein Befehl waehrend Abtauen oder ohne Aussenwert; erledigt erst, wenn Heizregelung UND Quiet gemeldet sind
+const Q3E = {TOP18_Quiet_Mode_Level: 3, HEATING_CONTROL: 1};
+atReset(Q3E); at('schalter', true); o = run(20, 1); g.TOP26_Defrosting_State = 1; o = o.concat(run(15, 1)); const tA = cx.txt || '';
+ck('A1: 30 min kalt laufen im Abtauen ab: weder Comfort noch Quiet 0, Textzeile nennt den Grund', out(o, 0).length === 0 && out(o, 1).length === 0 && /wartet: Abtauen läuft$/.test(tA), tA);
+g.TOP26_Defrosting_State = 0; o = run(1, 1);
+ck('A1: ... Abtauen endet bei 1 °C: beides wird sofort nachgeholt', out(o, 0).length === 1 && out(o, 0)[0].payload === '0' && out(o, 1).length === 1 && out(o, 1)[0].payload === '0', JSON.stringify(o));
+atReset(Q3E); at('schalter', true); run(20, 1); g.TOP26_Defrosting_State = 1; run(15, 1); g.TOP26_Defrosting_State = 0; o = run(5, 5);
+ck('A1: ... Abtauen endet bei 5 °C: der kalte Wechsel entfaellt, die 30 min fuer warm beginnen', out(o, 0).length === 0 && out(o, 1).length === 0 && g.HC_AT.cand === 'warm', JSON.stringify(g.HC_AT));
+atReset(Q3E); at('schalter', true); run(20, 1); o = run(20, null); const tN = cx.txt || '';
+ck('A2: Aussenwert faellt aus, waehrend die 30 min laufen: nichts angefordert, Textzeile nennt den Grund', out(o, 0).length === 0 && out(o, 1).length === 0 && /wartet: kein Außenwert$/.test(tN), tN);
+o = run(1, 1);
+ck('A2: ... Wert wieder da (1 °C): Wechsel nachgeholt', out(o, 0).length === 1 && out(o, 1).length === 1, '');
+atReset(Q3E); at('schalter', true); run(31, 1, false); g.TOP26_Defrosting_State = 1; o = run(25, 1, false);
+ck('A3: auch Wiederholungen ruhen waehrend des Abtauens', out(o, 0).length === 0 && out(o, 1).length === 0 && g.HC_AT.versuch.n === 1, '');
+g.TOP26_Defrosting_State = 0; o = run(1, 1, false);
+ck('A3: ... danach Versuch 2', out(o, 0).length === 1 && out(o, 1).length === 1 && g.HC_AT.versuch.n === 2, '');
+[['kalt', 1, 0, 0, {TOP18_Quiet_Mode_Level: 3, HEATING_CONTROL: 1}], ['warm', 6, 1, 3, {TOP18_Quiet_Mode_Level: 0, HEATING_CONTROL: 0}]].forEach(([n, t, hc, q, st]) => {
+    atReset(st); at('schalter', true); run(31, t, false); g.HEATING_CONTROL = hc; o = run(9, t, false);
+    ck('B1 ' + n + ': nur die Heizregelung gemeldet, Quiet nicht: Wechsel ist nicht erledigt', g.HC_AT.erledigt !== n && !!g.HC_AT.versuch, JSON.stringify(g.HC_AT));
+    o = run(1, t, false);
+    ck('B1 ' + n + ': ... nach 10 min wird nur Quiet ' + q + ' wiederholt, die Heizregelung nicht', out(o, 0).length === 0 && out(o, 1).length === 1 && out(o, 1)[0].payload === String(q), JSON.stringify(out(o, 2)));
+    g.TOP18_Quiet_Mode_Level = q; o = run(1, t, false);
+    ck('B1 ' + n + ': ... Quiet gemeldet: erledigt, danach Ruhe', g.HC_AT.erledigt === n && !g.HC_AT.abbruch && out(run(60, t, false), 1).length === 0, JSON.stringify(g.HC_AT));
+});
+atReset(Q3E); at('schalter', true); o = run(31, 1, false); g.HEATING_CONTROL = 0; o = o.concat(run(300, 1, false));
+ck('B2: Quiet kommt nie an: insgesamt genau 3 Quiet-Befehle und 1 Comfort in 5 h, dann Protokoll nennt Quiet 0 als nicht gemeldet', out(o, 1).length === 3 && out(o, 0).length === 1 && g.HC_AT.abbruch === true && out(o, 2).some(m => /^Quiet 0 nach 3 Versuchen nicht gemeldet/.test(m.payload)), JSON.stringify(out(o, 2)));
+atReset(Q3E); at('schalter', true); run(31, 1, false); g.TOP18_Quiet_Mode_Level = 0; o = run(10, 1, false);
+ck('B3: umgekehrt, nur Quiet gemeldet: nur Comfort wird wiederholt', out(o, 0).length === 1 && out(o, 1).length === 0 && g.HC_AT.erledigt !== 'kalt', JSON.stringify(out(o, 2)));
+atReset(Q3E); at('schalter', true); run(31, 1, false); g.HEATING_CONTROL = 0; run(2, 1, false); g.HEATING_CONTROL = 1; o = run(30, 1, false);
+ck('B4: Comfort war gemeldet, dann stellt jemand von Hand auf Efficiency: die Wiederholung fuer Quiet stellt Comfort nicht erneut', out(o, 0).length === 0, JSON.stringify(out(o, 2)));
+atReset(Object.assign({}, Q3E, {TOP18_Quiet_Mode_Level: null})); at('schalter', true); run(31, 1, false); g.HEATING_CONTROL = 0; run(1, 1, false);
+ck('B5: Quiet-Stand unbekannt (null) zaehlt nicht als Quiet 0', g.HC_AT.erledigt !== 'kalt', JSON.stringify(g.HC_AT));
+atReset({TOP14_Outside_Temp: 6}); at('schalter', true); run(31, 6); run(130, 6); run(31, 1, false); g.HEATING_CONTROL = 0; run(2, 1, false); o = run(200, 6);
+ck('B6: Comfort gemeldet, Quiet 0 nicht, dann wieder warm: die Automatik geht auf Efficiency zurueck (haelt warm nicht faelschlich fuer erledigt)', out(o, 0).length === 1 && out(o, 0)[0].payload === '1' && g.HC_AT.erledigt === 'warm', JSON.stringify(g.HC_AT));
+atReset(Q3E); at('schalter', true); run(31, 1, false); g.HEATING_CONTROL = 0; run(1, 1, false); o = [];
+for (let i = 0; i < 10; i++) { NOW += 60000; g.OPT_apply = {ts: NOW, ak: {hc: {name: 'SetHeatingControl', value: 1, von: 0, bestaetigt: true}}, pending: null}; o.push(at() || []); }
+ck('B7: Comfort war gemeldet, dann Klick-Uebernahme der Heizregelung: Quiet 0 wird trotzdem wiederholt, die Heizregelung nicht', out(o, 0).length === 0 && out(o, 1).length === 1, JSON.stringify(out(o, 2)));
 ck('Verdrahtung Automatik: Takt jede Minute, Ausgaenge Schalter-Befehl / gemeinsamer Weg (Quiet) / Protokoll / Schalter / Textzeile; Schalter und Text in der Gruppe HEIZREGELUNG; kein eigener mqtt out',
    by.hc_at_tick.type === 'inject' && String(by.hc_at_tick.repeat) === '60' && by.hc_at_tick.wires.join() === 'hc_at' && by.hc_at.outputs === 5
    && JSON.stringify(by.hc_at.wires) === JSON.stringify([['hc_cmd'], ['hc_out'], ['hc_log'], ['hc_at_sw'], ['hc_at_txt']]) && /neu/.test(by.hc_at.initialize)

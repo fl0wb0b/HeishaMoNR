@@ -9,7 +9,7 @@
 //   ENGINE.applyTick(A, ctx)            -> {A, send, toast, log}                         Ruecklesen, begrenzte Wiederholung, Rueckweg (alle 15 s)
 var ENGINE = (function () {
     var VER = 1;                 // Format der Entscheidungsdatensaetze
-    var SCORE_VER = 8;           // Bewertungsregeln (vorab festgelegt; jede Aenderung erhoeht die Version, alte Punkte bleiben getrennt)
+    var SCORE_VER = 9;           // Bewertungsregeln (vorab festgelegt; jede Aenderung erhoeht die Version, alte Punkte bleiben getrennt)
                                  // v2 (10.10.2026): "verpasst" waehrend einer EIGENEN Sperre/Wartezeit (Standardwerte, ohne Schaden) zaehlt neutral und
                                  // getrennt ("waehrend Sperre"). v1 bleibt nachrechenbar: cfg.sv = 1 (Replay alter Datensaetze).
                                  // v3 (11.10.2026): Verschiebungs-Arbitrierung. Sperren durch eine Gegenregel ("vorrang", "gegenrichtung") entschuldigen
@@ -33,6 +33,10 @@ var ENGINE = (function () {
                                  // v8 (13.11.2026, Frost-Nachmessung V7): „Heizstab lief“ zaehlt nur fuer Minuten AUSSERHALB einer Abtauung. Der Heizstab der Leisha
                                  // laeuft bei WP-AT < 0 °C in Abtauminute 3-5 bis zum Abtauende an (38 von 39 Heizstab-Minuten 02.-10.11. lagen in Abtauungen);
                                  // dagegen hilft weder Quiet noch Comfort (06.11.: 4 x -50 fuer quiet_freigabe). Gilt fuer Faelle und fuer „verpasst“. cfg.sv = 7.
+                                 // v9 (27.12.2026): der Stillstand des Verdichters beim Umschalten der Abtauung ist kein Stopp: weder Schaden „Verdichter stoppte
+                                 // binnen 10 min“ noch Laufende der Gegenprobe (alle 6 Faelle 13.11.-21.12. waren Abtauungen; missDamage nahm sie schon aus).
+                                 // „Heizstab lief“ ist kein Schaden eines Vorschlags, der dem Heizstab entgegenwirkt (mehr Leistung, Soll runter: der Heizstab startet bei
+                                 // Vorlauf < Soll - 3 K); missDamage wertet denselben Heizstab bei der Heizregelung als Folge des FEHLENDEN Vorschlags. cfg.sv = 8.
     var MIN = 60000;
 
     // ------------------------------------------------------------------ Hilfen (ohne Locale, damit jede Umgebung gleich rechnet)
@@ -197,7 +201,7 @@ var ENGINE = (function () {
     function shiftOwnedBy(d, self) { return ownedBy(d, d.arb, 'shift', self); }
     function komfortNot(d, dir) {                                                    // Komfort-Notfall: ein gueltiger Raum >= notK ausserhalb des Bandes in der Richtung, die die Massnahme behebt, keiner auf der anderen Seite
         var v = d.rooms.filter(function (r) { return r.active && r.valid && have(r.min) && have(r.max); });   // +1: ein Raum mit eigener Nachheizung ist kein Notfall fuer das ganze Haus; -1: er zaehlt weiter (nie gegen ihn absenken)
-        if (dir > 0) { return v.some(function (r) { return !r.eigen && r.t <= r.min - d.notK; }) && !v.some(function (r) { return r.t > r.max; }); }
+        if (dir > 0) { return v.some(function (r) { return !r.eigen && !r.fenster && r.t <= r.min - d.notK; }) && !v.some(function (r) { return r.t > r.max; }); }
         return v.some(function (r) { return !r.sonne && r.t >= r.max + d.notK; }) && !v.some(function (r) { return r.t < r.min; });   // seit Raumeinfluss v5: ein Raum mit Sonnenfenster in der Sonne ist kein Notfall fuer -1 K
     }
     function sgnOf(x) { return x > 0 ? 1 : (x < 0 ? -1 : 0); }
@@ -471,7 +475,7 @@ var ENGINE = (function () {
     // ------------------------------------------------------------------ Regelwerk als Daten. Jede Schwelle: Standard, Einheit, Herkunft (Messung / Nutzerregel / ANNAHME)
     var RULES = [
         {
-            id: 'quiet_freigabe', ver: 6, kachel: 'Quiet-Freigabe', kurz: 'Quiet-Freigabe', name: 'Quiet-Freigabe (Leistung freigeben)', art: 'befehl', groesse: 'quiet', richtung: 'mehr_leistung', prio: 1, basis: 'quiet_freigabe|v2',
+            id: 'quiet_freigabe', ver: 8, kachel: 'Quiet-Freigabe', kurz: 'Quiet-Freigabe', name: 'Quiet-Freigabe (Leistung freigeben)', art: 'befehl', groesse: 'quiet', richtung: 'mehr_leistung', prio: 1, basis: 'quiet_freigabe|v2',
             zweck: 'Hält der Quiet-Deckel den Verdichter fest, obwohl ein echter Bedarf besteht (Raum unter Minimum oder auf dem Weg dorthin, Heizstab-Nähe, Boost von Hand, seit v3 auch Abtau-Rückstand in Efficiency), wird die Leistung freigegeben: auf die nächste Stufe, deren Deckel genug Mehrleistung zulässt (Daten je Heizregelung × Quiet × Außenband), bei Heizstab-Nähe und ohne Daten auf Quiet 0. Ein Vorlauf unter Soll allein ist kein Bedarf (v1 löste auch bei „Sollvorlauf in diesem Lauf noch nicht erreicht“ aus, also bei jedem langsamen Anlauf). Zurück auf die vorherige Stufe, sobald der Bedarf gedeckt ist. v3 (14.10.2026, Forum 189605): Deckel nie unter der Mindestfrequenz der Außentemperatur (Frost 25/35 Hz); bei Abtauwetter keine Freigabe, die den Verdichter nach langem Niedriglauf um 8 Hz oder mehr anhebt (Pseudo-Abtauung), außer bei Heizstab-Nähe. v4 (15.10.2026, Entscheidung 5): ein Raum mit eigener Nachheizung (Einstellung „eigene Nachheizung“ der Karte Räume, Standard nur Kinderzimmer oben mit Radiator-Relais und Heizlüfter) ist kein Bedarf (Replay 07.–15.10.: der Bedarf „Raum unter Minimum“ kam fast nur aus Kinderzimmer oben); für den Rückweg zählt er weiter (gedeckt erst, wenn auch er Minimum + 0,3 K erreicht). v5 (16.10.2026, Winterpaket, Forum LEISHA_WISSEN (b) 3/4/6): bei Abtauwetter (WP-Außentemperatur −5 bis unter 10 °C und Feuchte ≥ 80 % oder Rohr außen ≤ 0 °C) öffnet die Freigabe im Lauf nur stufenweise (3 → 2 → 1 → 0, je Vorschlag die nächste wirksame Stufe, bei Heizstab-Nähe zwei) mit mindestens 30 min Abstand zwischen zwei Stufen (Expansionsventil: höchstens 30 Halbschritte je 90 s, ~2,5 h bis eingeschwungen, +6 Hz ok, +10 Hz nicht: 4549934, 4886674, 4553013); nach dem Abtauen bleibt Efficiency (Heizregelung v3), den Abtau-Rückstand holt die Freigabe stufenweise auf. Beendet die Anlage Quiet selbst (Flüster-Priorität „Leistung“: Wasser 30 min 5 K unter Soll, 3469566), meldet die Maschine „Anlage hat Quiet beendet“ und gibt 30 min nichts weiter frei. v6 (22.10.2026, wertung-lueften): binnen abtauSperreMin (60 min) nach dem Abtauende keine Freigabe und keine Vergleichslage, außer bei Heizstab-Nähe oder Kälte-Vorsorge (Sperre „Abtauen“ für diese Regel verlängert). Messung 20.10.: nach dem Abtauende 08:48 hielt Efficiency 38 min 16–17 Hz unter dem Quiet-3-Deckel (19 Hz), fuhr 09:26 von selbst auf 20–21 Hz und ab 09:44 wieder auf 17 Hz; der Vorschlag 09:36 war ein Fehlalarm (−13). Der Abtau-Rückstand (abtauNachMin) zählt damit nur noch zusammen mit Heizstab-Nähe.',
             eingaenge: ['Quiet-Stufe', 'Verdichterfrequenz und Deckel je Stufe (Messung, Takt-Messung, Mindestfrequenz je Außentemperatur)', 'Soll-/Ist-Vorlauf', 'Rücklauf und Ziel-Spreizung (Heat_Delta)', 'Laufzeit', 'Räume (gültig, eigenes Band, Verlauf)', 'Heizstab (Heater_On_Outdoor_Temp, Heater_Start_Delta)', 'Soll von Hand gegen Heizkurve', 'Abtauen (Ende, Rückstand danach)', 'Daten je Heizregelung × Quiet × Außenband (Takt-Messung)', 'Abtauwetter: OWM-Feuchte, Rohr außen (Outside_Pipe_Temp)', 'Quiet-Senkungen ohne Befehl (Anlage beendet Quiet selbst)'],
             sperren: ['anlauf', 'daten', 'stoerung', 'mqtt_sperre', 'abtauen', 'warmwasser', 'sanftanlauf', 'laufbeginn', 'heizgrenze_aus', 'regler', 'vorrang', 'gegenrichtung', 'abstand', 'tageslimit', 'abkuehlzeit', 'takt', 'abtausprung'],
@@ -493,7 +497,7 @@ var ENGINE = (function () {
                 {key: 'rueckRaumMin', std: 15, einheit: 'min', herkunft: 'Rückweg, wenn ein Bedarfsraum dieser Freigabe 15 min am Stück über seinem Maximum liegt. Andere Räume über Maximum zählen nicht: das Wohnzimmer lag 29–74 % der Zeit über Maximum (Wärmeverteilung), der Rückweg pendelte (Regel-Review B2, Szenario D)'},
                 {key: 'kaltC', std: 2, einheit: '°C', herkunft: 'Kälte-Vorsorge (vorläufig): unter 2 °C, gemessen oder in der Vorhersage der nächsten vorsorgeH Stunden, keine Stufe mit hartem Deckel. Nutzererfahrung 07.10. „bei 1–3 °C muss Quiet aus sein“; Regel-Review B4: vorbeugen statt nachträglich freigeben (der Heizstab ist im Dauerlauf ohne Verzögerung frei)'},
                 {key: 'hartHz', std: 17, einheit: 'Hz', herkunft: 'harter Deckel: die Stufe hält höchstens 17 Hz (Quiet 3 immer, Quiet 2 ab 7 °C; Messung 07.–13.10.)'},
-                {key: 'vorsorgeH', std: 6, einheit: 'h', herkunft: 'Kälte-Vorsorge: OWM-Vorhersage der nächsten 6 h (am Messwert verankert), damit der Vorschlag am Abend kommt und nicht erst in der Nacht, in der niemand klickt (Regel-Review B4); ANNAHME'},
+                {key: 'vorsorgeH', std: 0, einheit: 'h', herkunft: 'v7 (27.12.2026): Kälte-Vorsorge nur noch nach der gemessenen Außentemperatur (0 = keine Vorhersage). Bis v6 galt die Vorhersage der nächsten 6 h, damit der Vorschlag am Abend kommt und nicht erst in der Nacht, in der niemand klickt (Regel-Review B4). Das erledigt die Automatik „Heizregelung nach Außentemperatur“: sie stellt bei 2 °C selbst auf Quiet 0. Messung 14.11.–05.12.: alle 8 Vorhersage-Fälle ohne Rückstand in dem Moment, Quiet 0 kam 11–267 min später von selbst. Ist diese Automatik aus: wieder 6'},
                 {key: 'boostBedarf', std: 1, einheit: 'ja/nein', herkunft: 'Boost von Hand (Soll über der Heizkurve) zählt als Bedarf: 1 = ja (Nutzer vorläufig, 13.10.)'},
                 {key: 'abtauNachMin', std: 30, einheit: 'min', herkunft: 'Abtau-Rückstand (v3): bis 30 min nach dem Ende einer Abtauung zählt ein Vorlauf-Rückstand in Efficiency als Bedarf. Forum 189605: Efficiency hält nach dem Abtauen ~20 min niedrige Frequenz (L5 25 Hz, 4582615; L7 4095732), das Haus kühlte in Abtauserien aus (4096011). Seit v5 (Winterpaket) nur noch für die Quiet-Freigabe (stufenweise), nicht mehr für Comfort (Abtauspirale 4554672). Die ersten 10 min sperrt „Abtauen“ (Forum F6-c: 10–15 min keine Eingriffe); ANNAHME'},
                 {key: 'abtauSperreMin', std: 60, einheit: 'min', herkunft: 'v6 (wertung-lueften 22.10.2026): nach dem Abtauende 60 min keine Freigabe (außer Heizstab-Nähe, Kälte-Vorsorge). Messung 20.10. 08:48–09:44 (erste Abtauung, 2–4 °C, Quiet 3, Efficiency): 38 min 16–17 Hz unter dem Deckel (19 Hz), Hochlauf von selbst 09:26 auf 20–21 Hz, 09:44 zurück auf 17 Hz; der Vorschlag 09:36 (48 min nach dem Abtauende) löste sich von selbst (Fehlalarm −13). Forum 189605: Efficiency hält nach dem Abtauen ~20 min niedrig (4582615), Abtauspirale bei Hochlauf nach dem Abtauen (4554672, 4537905). Eine Abtauung: ANNAHME, nachmessen'},
@@ -643,9 +647,9 @@ var ENGINE = (function () {
             }
         },
         {
-            id: 'raum_offset', ver: 9, kachel: 'Raumeinfluss', kurz: 'Raumeinfluss ±1 K', name: 'Raumeinfluss (Heizkurve ±1 K)', art: 'befehl', groesse: 'shift', richtung: 'verschiebung', prio: 3,
+            id: 'raum_offset', ver: 12, kachel: 'Raumeinfluss', kurz: 'Raumeinfluss +1/−2 K', name: 'Raumeinfluss (Heizkurve +1 bis −2 K)', art: 'befehl', groesse: 'shift', richtung: 'verschiebung', prio: 3,
             basis: 'raum_offset|v3', basisMinus: 'raum_offset|v5|minus',
-            zweck: 'Räume wirken nur als langsamer, kleiner Offset auf die Heizkurve (Lambda-Prinzip). Seit v3 (14.10.2026) entscheidet die Regel selbst aus den Räumen (eigenes Komfortband, geglätteter Wert, Verlauf per Regression, Lüften ausgefiltert, Werte bis 6 h alt, weil die Shelly nur bei Änderung melden); der Raumvorschlag der Phase 2 ist nur noch Vergleichskennzahl. +1 K nur bei Bedarf (ein Raum unter Minimum, der sich nicht erholt; seit v4 (15.10.2026, Entscheidung 5) nie aus einem Raum mit eigener Nachheizung (Einstellung „eigene Nachheizung“ der Karte Räume, Standard nur Kinderzimmer oben mit Radiator-Relais und Heizlüfter), bis v3 Kinderzimmer oben nur bei offenem Radiator-Relais; ein solcher Raum zählt weiter für −1 K, den Rückweg von −1 K und den Hinweis Wärmeverteilung), −1 K bei Überschuss (alle Räume mit Reserve über Minimum, einer über Maximum oder alle über der Bandmitte), bevorzugt in der Pause oder bei Vorlauf ≤ Soll, damit auch im Dauerlauf (kalte Nächte 600–970 min ohne Pause). Höchstens 1 K je Befehl. Ein Raum über Maximum und einer unter Minimum ist ein Wärmeverteilungsproblem: dann keine Verschiebung, sondern ein eigener Hinweis (hydraulischer Abgleich/Thermostatventile). Seit v5 (15.10.2026, Paket 2) zählt ein Raum mit Sonnenfenster (Einstellung „Sonnenfenster“ der Karte Räume, Standard Wohnzimmer mit Südwestfenster) nicht als Überschuss für −1 K, solange Sonne anliegt (11–18 Uhr, PV ≥ 20 % der Spitze der letzten 7 Tage oder Bewölkung unter 50 %) und er in den letzten 60 min bei stehender Wärmepumpe oder fallendem Vorlauf gestiegen ist; für Bedarf, Reserve und den Hinweis Wärmeverteilung zählt er immer. Zurück auf 0 K mit Hysterese, wenn der Bedarf gedeckt bzw. die Reserve verbraucht ist, spätestens nach 6 h; seit v5 ruht die Frist von +1 K, solange der Bedarf besteht (höchstens 24 h, dann Hinweis „Heizkurve/Kaltpunkt prüfen“). Stellt nur die Verschiebung, nicht die Heizregelung; Teil der Verschiebungs-Arbitrierung mit Vorausschau und +1 K von „Deckel/Laufzeit“. v6 (16.10.2026, Winterpaket, Forum LEISHA_WISSEN (b) 1): +1 K in der Pause ist ein Startbefehl (die Soll-Anhebung umgeht die Einschaltschwelle: 3969412, 4131809, 3935020; eigene Messung 11.10. 19:10) – in der Pause nur, wenn ein Start gewollt ist (Bedarfsraum unter Minimum UND Pause ≥ 20 min UND keine Kaltstart-Sperre bei Abtauwetter ≤ 4 °C); der Vorschlag heißt dann „startet die Wärmepumpe“. Sonst +1 K nur im Lauf. v7 (31.10.2026, Fehlalarm 28.10. 21:37, −34,83 Punkte): +1 K erst, wenn ein Bedarfsraum mindestens bedTiefK (0,5 K) unter seinem Minimum liegt; knapp darunter (0,2–0,5 K) kam der Raum in den Daten fast immer von selbst zurück (nach 2 h 33 von 41 Zeitpunkten, nach 4 h 40 von 41). Bedarf, Haltezeit, Rückweg und Hinweis Wärmeverteilung zählen weiter ab kaltK. Ein Neustart des Verdichters ist kein Zeichen der Selbsterholung (Schlafzimmer stieg nach 22 von 77 Starts binnen 60 min um ≥ 0,1 K) und sperrt deshalb nichts; ein Raum, der schon mit erholKh steigt, zählt wie bisher nicht als Bedarf. −1 K: der Auslöser „alle Räume über der Bandmitte“ zählt einen Raum mit eigener Nachheizung nicht als Überheizung, solange seine eigene Nachheizung läuft (Radiator-Relais Kinderzimmer oben an): kein Vorschlag allein daraus; ein Raum über Maximum löst weiter aus. v9 (04.11.2026, Auswertung „Wirkt +1 K im Dauerlauf?“, berichte/plus1k-wirkung): kein +1 K mehr im Dauerlauf (ab plusLaufMin 45 min Lauf; Kevin 04.11.2026 „ganz weglassen“): Efficiency hält 17 Hz bis etwa 2 K Rückstand, +1 K brachte im Dauerlauf Vorlauf +0,4–0,9 K nach 1–2 h und den Räumen höchstens +0,1 K in 3 h, bei Wärmeverteilung heizte es den warmen Raum mit (03./04.11.: Schlafzimmer unter Minimum, Kinderzimmer unten über Maximum). Die Kachel sagt stattdessen, warum; bei Wärmeverteilung bleibt der Hinweis „hydraulischer Abgleich/Thermostatventile“. Pause (Startbefehl) und Laufbeginn unverändert, −1 K unverändert.',
+            zweck: 'Räume wirken nur als langsamer, kleiner Offset auf die Heizkurve (Lambda-Prinzip). Seit v3 (14.10.2026) entscheidet die Regel selbst aus den Räumen (eigenes Komfortband, geglätteter Wert, Verlauf per Regression, Lüften ausgefiltert, Werte bis 6 h alt, weil die Shelly nur bei Änderung melden); der Raumvorschlag der Phase 2 ist nur noch Vergleichskennzahl. +1 K nur bei Bedarf (ein Raum unter Minimum, der sich nicht erholt; seit v4 (15.10.2026, Entscheidung 5) nie aus einem Raum mit eigener Nachheizung (Einstellung „eigene Nachheizung“ der Karte Räume, Standard nur Kinderzimmer oben mit Radiator-Relais und Heizlüfter), bis v3 Kinderzimmer oben nur bei offenem Radiator-Relais; ein solcher Raum zählt weiter für −1 K, den Rückweg von −1 K und den Hinweis Wärmeverteilung), −1 K bei Überschuss (alle Räume mit Reserve über Minimum, einer über Maximum oder alle über der Bandmitte), bevorzugt in der Pause oder bei Vorlauf ≤ Soll, damit auch im Dauerlauf (kalte Nächte 600–970 min ohne Pause). Höchstens 1 K je Befehl. Ein Raum über Maximum und einer unter Minimum ist ein Wärmeverteilungsproblem: dann keine Verschiebung, sondern ein eigener Hinweis (hydraulischer Abgleich/Thermostatventile). Seit v5 (15.10.2026, Paket 2) zählt ein Raum mit Sonnenfenster (Einstellung „Sonnenfenster“ der Karte Räume, Standard Wohnzimmer mit Südwestfenster) nicht als Überschuss für −1 K, solange Sonne anliegt (11–18 Uhr, PV ≥ 20 % der Spitze der letzten 7 Tage oder Bewölkung unter 50 %) und er in den letzten 60 min bei stehender Wärmepumpe oder fallendem Vorlauf gestiegen ist; für Bedarf, Reserve und den Hinweis Wärmeverteilung zählt er immer. Zurück auf 0 K mit Hysterese, wenn der Bedarf gedeckt bzw. die Reserve verbraucht ist, spätestens nach 6 h; seit v5 ruht die Frist von +1 K, solange der Bedarf besteht (höchstens 24 h, dann Hinweis „Heizkurve/Kaltpunkt prüfen“). Stellt nur die Verschiebung, nicht die Heizregelung; Teil der Verschiebungs-Arbitrierung mit Vorausschau und +1 K von „Deckel/Laufzeit“. v6 (16.10.2026, Winterpaket, Forum LEISHA_WISSEN (b) 1): +1 K in der Pause ist ein Startbefehl (die Soll-Anhebung umgeht die Einschaltschwelle: 3969412, 4131809, 3935020; eigene Messung 11.10. 19:10) – in der Pause nur, wenn ein Start gewollt ist (Bedarfsraum unter Minimum UND Pause ≥ 20 min UND keine Kaltstart-Sperre bei Abtauwetter ≤ 4 °C); der Vorschlag heißt dann „startet die Wärmepumpe“. Sonst +1 K nur im Lauf. v7 (31.10.2026, Fehlalarm 28.10. 21:37, −34,83 Punkte): +1 K erst, wenn ein Bedarfsraum mindestens bedTiefK (0,5 K) unter seinem Minimum liegt; knapp darunter (0,2–0,5 K) kam der Raum in den Daten fast immer von selbst zurück (nach 2 h 33 von 41 Zeitpunkten, nach 4 h 40 von 41). Bedarf, Haltezeit, Rückweg und Hinweis Wärmeverteilung zählen weiter ab kaltK. Ein Neustart des Verdichters ist kein Zeichen der Selbsterholung (Schlafzimmer stieg nach 22 von 77 Starts binnen 60 min um ≥ 0,1 K) und sperrt deshalb nichts; ein Raum, der schon mit erholKh steigt, zählt wie bisher nicht als Bedarf. −1 K: der Auslöser „alle Räume über der Bandmitte“ zählt einen Raum mit eigener Nachheizung nicht als Überheizung, solange seine eigene Nachheizung läuft (Radiator-Relais Kinderzimmer oben an): kein Vorschlag allein daraus; ein Raum über Maximum löst weiter aus. v9 (04.11.2026, Auswertung „Wirkt +1 K im Dauerlauf?“, berichte/plus1k-wirkung): kein +1 K mehr im Dauerlauf (ab plusLaufMin 45 min Lauf; Kevin 04.11.2026 „ganz weglassen“): Efficiency hält 17 Hz bis etwa 2 K Rückstand, +1 K brachte im Dauerlauf Vorlauf +0,4–0,9 K nach 1–2 h und den Räumen höchstens +0,1 K in 3 h, bei Wärmeverteilung heizte es den warmen Raum mit (03./04.11.: Schlafzimmer unter Minimum, Kinderzimmer unten über Maximum). Die Kachel sagt stattdessen, warum; bei Wärmeverteilung bleibt der Hinweis „hydraulischer Abgleich/Thermostatventile“. Pause (Startbefehl) und Laufbeginn unverändert, −1 K unverändert. v11 (29.12.2026, Kevin „bis zu 2 Kelvin freigeben“): bleibt der Überschuss trotz eigenem −1 K bestehen, folgt frühestens nach pauseMin (2 h) ein zweiter Schritt auf −2 K, mit denselben Bedingungen wie der erste (Reserve, Vorlauf, Untergrenze 29 °C, Rücklauf). Beide Schritte teilen sich die 6 h ab dem ersten; zurück geht es in einem Befehl auf 0 K. Eine von Hand gesetzte Verschiebung wird nicht vertieft. Nach oben bleibt es bei +1 K. v12 (29.12.2026): die Vorausschau verlängert die 6 h der Absenkung nicht mehr (bis v11 bis zu 25 h bei erwarteter Milderung).',
             eingaenge: ['Räume (Wert, Alter, eigenes Band, Verlauf, Lüften)', 'Raum-Einstellung „eigene Nachheizung“ (Kinderzimmer oben: Radiator-Relais und Heizlüfter, Tab Dashboard)', 'Radiator-Relais Kinderzimmer oben (kzRad, seit v7: eigene Nachheizung läuft)', 'Raum-Einstellung „Sonnenfenster“ (Wohnzimmer) mit PV-Leistung (Venus), OWM-Bewölkung, Uhrzeit, Verdichter und Vorlauf der letzten 60 min', 'Verschiebung an der Anlage (TOP27) und Eigentümer (Arbitrierung)', 'Soll-Vorlauf, Heizkurve, natürliche Sollsprünge', 'Vorlauf, Rücklauf, Verdichter (Lauf/Pause)', 'Wirkzeit Raum (gemessen, sonst Annahme)', 'Raumvorschlag Phase 2 (nur Vergleich)'],
             sperren: ['anlauf', 'daten', 'stoerung', 'mqtt_sperre', 'abtauen', 'warmwasser', 'sanftanlauf', 'heizgrenze_aus', 'regler', 'vorrang', 'gegenrichtung', 'abstand', 'tageslimit', 'abkuehlzeit', 'takt', 'heizstab', 'abtausprung'],
             befehl: {name: 'SetZ1HeatRequestTemperature', topic: 'panasonic_heat_pump/commands/SetZ1HeatRequestTemperature'},
@@ -678,6 +682,7 @@ var ENGINE = (function () {
                 {key: 'kfMinMin', std: 180, einheit: 'min', herkunft: 'Kennzahl Kurvenform: Hinweis je Außenband erst ab 3 h Daten mit allen Räumen (7 Tage); ANNAHME'},
                 {key: 'kfAnteil', std: 0.5, einheit: 'Anteil', herkunft: 'Kennzahl Kurvenform: Hinweis „Heizkurve kaltseitig senken“, wenn das Haus in einem Band unter 8 °C in mindestens der Hälfte der Zeit Überschuss hat oder −1 K steht (Regel-Review RE-7: dauerhaft gehaltenes −1 K ist eine Kurvenkorrektur; 5.2: bei < 4 °C Kinderzimmer unten 90 % über Maximum); ANNAHME'},
                 {key: 'minVlC', std: 29, einheit: '°C', herkunft: 'Nutzervorgabe 08.10. (bestätigt 13.10.): Soll-Vorlauf nie unter 29 °C (Heizkörper); bei Außen ≥ ~11 °C liegt die Kurve schon dort, −1 K ist dann nicht möglich (Grenze, kein „verpasst“, RE-4)'},
+                {key: 'minusMaxK', std: 2, einheit: 'K', herkunft: 'v11 (29.12.2026, Entscheidung Kevin): tiefste Verschiebung bei Überschuss, in Schritten von 1 K; 1 = wie bis v10. Rechnung über Nov./Dez. 2026: ±2 K spart höchstens etwa 1 kWh im Monat mehr als ±1 K'},
                 {key: 'proTag', std: 4, einheit: 'Vorschläge', herkunft: 'Opus: höchstens 6 Schreibbefehle/Tag (gezählt werden übernommene Vorschläge)'},
                 {key: 'gueltigMin', std: 120, einheit: 'min', herkunft: 'ANNAHME'},
                 {key: 'pauseMin', std: 120, einheit: 'min', herkunft: 'ANNAHME'},
@@ -701,7 +706,8 @@ var ENGINE = (function () {
                 if (L.dir === 0) { return {inaktiv: (L.verteil ? 'Wärmeverteilungsproblem, keine Verschiebung: ' : 'Räume brauchen keine Verschiebung: ') + L.code}; }
                 var apR = d.arb && d.arb.applied && d.arb.applied.rule === 'raum_offset' && d.arb.applied.w === d.shift ? d.arb.applied : null;
                 if (apR && sgnOf(L.dir) !== sgnOf(d.shift)) { return {inaktiv: 'Verschiebung ' + sg(d.shift, 0) + ' K (Raumeinfluss) steht; zurück auf 0 über den Rückweg (' + L.code + ')'}; }   // kein zweiter Weg zurueck neben dem Rueckweg
-                var ziel = Math.max(-1, Math.min(1, d.shift + L.dir));                     // hoechstens 1 K je Befehl (RE-5), Whitelist -1/0/+1
+                var ziel = Math.max(apR ? -Math.min(2, c.minusMaxK) : -1, Math.min(1, d.shift + L.dir));   // hoechstens 1 K je Befehl (RE-5); v11: −2 K nur aus dem eigenen −1 K heraus
+                if (sgnOf(ziel - d.shift) !== sgnOf(L.dir)) { ziel = d.shift; }              // steht schon tiefer bzw. hoeher (von Hand): nicht zurueckstellen
                 if (ziel === d.shift) { return {inaktiv: 'Verschiebung steht schon auf ' + sg(d.shift, 0) + ' K (' + L.code + ')'}; }
                 var up = ziel > d.shift, sollNeu = have(d.soll) ? d.soll + (ziel - d.shift) : null, vlS = have(d.vl) && have(d.soll) ? d.vl - d.soll : null;
                 var dauer = up && d.running && d.runMin >= c.plusLaufMin;                   // v9: +1 K im Dauerlauf (nach dem Laufbeginn)
@@ -807,7 +813,7 @@ var ENGINE = (function () {
             }
         },
         {
-            id: 'heizregelung', ver: 5, kachel: 'Heizregelung', kurz: 'Heizregelung', name: 'Heizregelung (Comfort/Efficiency)', art: 'befehl', groesse: 'hc', richtung: 'mehr_leistung', prio: 4,
+            id: 'heizregelung', ver: 6, kachel: 'Heizregelung', kurz: 'Heizregelung', name: 'Heizregelung (Comfort/Efficiency)', art: 'befehl', groesse: 'hc', richtung: 'mehr_leistung', prio: 4,
             basis: 'heizregelung|v5', basisMinus: 'heizregelung|v1|eff',
             zweck: 'Stellt die Heizregelung (SetHeatingControl 0 = Comfort, 1 = Efficiency). Ziel ist Efficiency, solange alle Räume mit Reserve im Band liegen, kein Heizstab-Risiko besteht und kein Abtau-Rückstand aufzuholen ist. Der Unterschied liegt nur in den trägen Phasen (Messung 07.–14.10.): Comfort fährt nach dem Start sofort 30–35 Hz, Efficiency bleibt bei 16–17 Hz und geht erst ab Laufminute 39–46 zeitweise auf 21–26 Hz; nach dem Abtauen hält Efficiency ~20 min niedrig (Forum 189605: L5 4582615, L7 4095732), Comfort fährt hoch. Bei 16–17 Hz mitten im Lauf ändert ein Wechsel die Frequenz nicht (12.10. 18:28, 13.10. 07:07), nur die Pumpe (Comfort→Efficiency 1750 → 2850–2900 U/min, kein Stopp). Comfort kostet beim Hochlauf COP (ab 28 Hz korrigiert −3 %, roh −5…−15 % gegen 16–17 Hz). Deshalb Comfort nur bei echtem Komfortbedarf (wie Quiet-Freigabe v3: Raum unter Minimum oder auf dem Weg dorthin, Heizstab-Nähe, Abtau-Rückstand, Boost von Hand), solange Efficiency träge ist (Anlaufphase bis Laufminute 45, nach dem Abtauen, Heizstab-Nähe), Vorlauf und Rücklauf Rückstand haben und der Quiet-Deckel den Hochlauf zulässt – bindet der Deckel, zuerst die Quiet-Freigabe (eine Leistungsänderung zur Zeit). Zurück nach Efficiency, wenn der Bedarf 15 min gedeckt ist (Hysterese), spätestens nach 4 h, in beiden Fällen erst in der Pause (im Lauf springt die Pumpe auf 2850–2900 U/min; die Kosten von Comfort entstehen erst beim nächsten Start). Steht Comfort ohne Regel (von Hand), schlägt sie Efficiency vor, sobald der Bedarf 15 min gedeckt ist, der Wechsel von Hand mindestens 2 h zurückliegt, der Quiet-Deckel den Comfort-Hochlauf überhaupt zulässt und der gemessene COP von Efficiency nicht mehr als 10 % unter Comfort liegt. Kein Wechsel in der Startphase; Sperre „Frequenzsprung bei Abtauwetter“ (Pseudo-Abtauung nach langem Niedriglauf). v2 (15.10.2026, Entscheidung 5): Bedarf wie Quiet-Freigabe v4, ein Raum mit eigener Nachheizung ist kein Comfort-Bedarf; für „Bedarf gedeckt“ zählt er weiter. v3 (16.10.2026, Winterpaket, Forum LEISHA_WISSEN (b) 2/3): kein Comfort-Vorschlag binnen 30 min nach dem Abtauende (Comfort fährt nach dem Abtauen sofort hoch, der Verdampfer ist nach 5 min wieder bereift: Abtauspirale 4554672, 4537905), keiner in den ersten 45 Laufminuten bei WP-Außentemperatur ≤ 4 °C (Comfort-Kaltstart: die L fährt dann unabhängig vom Soll mit 67–68 Hz an, Rohr −20 °C, Abtauung nach 35 min: 4005690, 3474343, 4006429) und bei Abtauwetter (−5 bis unter 10 °C, Feuchte ≥ 80 % oder Rohr außen ≤ 0 °C) nur bei Heizstab-Nähe – alles über die Sperre „Frequenzsprung bei Abtauwetter oder Kaltstart“. Der Auslöser „Efficiency träge nach dem Abtauen“ (Abtau-Rückstand als Comfort-Bedarf) entfällt: nach dem Abtauen bleibt Efficiency, die Quiet-Freigabe darf stufenweise öffnen. Rückweg nach Efficiency unverändert (in der Pause). v4 (31.10.2026, Bewertung 31.10. 02:40: −20 Punkte „Raum über Maximum + 0,5 K“): kein Comfort-Vorschlag, solange ein aktiver Raum mit Wert (bis 6 h alt, wie die Bewertung) mehr als warmUeberK (0,5 K) über seinem Maximum liegt – dieselbe Grenze wie der Schaden der Bewertung, auch bei Heizstab-Nähe, solange der Heizstab noch nicht anlaufen kann (Außen ≥ Heater_On_Outdoor_Temp; darunter gilt die Nutzerentscheidung „Comfort vor Heizstab“, Schaden Heizstab −50 gegen zu warm −20); die Grenze liegt bewusst über dem Maximum, weil Kinderzimmer unten in kalten Nächten fast immer über Maximum liegt (Auszug 29./31.10.: 540 von 540 Minuten ein Raum über Maximum, 108 über Maximum + 0,5 K) und eine Grenze am Maximum Comfort dort ganz abgestellt hätte. v5 (05.11.2026, Kimi-Prüfung, Kevin „Comfort bei Rückstand“): „Efficiency träge“ gilt ohne Laufminuten-Grenze. Bis v4 kam Comfort nur bis Laufminute 45 (traegeMin; Annahme aus 5 von 7 Läufen 07.–13.10.: Efficiency regelt danach selbst hoch); die Auswertung 10.10.–04.11. (berichte/plus1k-wirkung) zeigt, dass Efficiency bis etwa 2 K Rückstand bei 17 Hz bleibt, unabhängig von der Laufminute. Im Dauerlauf mit Bedarf gab es dadurch keinen Hebel mehr. Bedingung bleibt der Rückstand (Vor- und Rücklauf je ≥ 1,5 K unter Soll): ohne ihn ändert Comfort die Frequenz nicht (12.10./13.10.). Rückweg wie bisher erst in der Pause. Eigene Basisrate „heizregelung|v5“, weil die Vergleichslage jetzt auch den Dauerlauf enthält.',
             eingaenge: ['Heizregelung (Heating_Control) und Wechsel von Hand', 'Verdichterfrequenz, Laufzeit, Lauf/Pause', 'Soll-/Ist-Vorlauf, Rücklauf und Ziel-Spreizung', 'Bedarf wie Quiet-Freigabe v4 (Räume ohne eigene Nachheizung, Verlauf, Heizstab-Nähe, Abtau-Rückstand, Boost)', 'Quiet-Stufe und Deckel je Stufe', 'Heizstab (Heater_On_Outdoor_Temp, Heater_Start_Delta, Heater_Delay_Time)', 'Abtauen (Ende)', 'Räume (Reserve über Minimum; seit v4: kein Raum mehr als 0,5 K über Maximum)', 'Abtauwetter: OWM-Feuchte, Rohr außen (Outside_Pipe_Temp), WP-Außentemperatur'],
@@ -977,10 +983,11 @@ var ENGINE = (function () {
     function bedarfQ(S, d, cfg) {
         var c = cfg.rules.quiet_freigabe, o = {ja: false, raum: null, trend: null, heizstab: false, boost: false, notfall: false, txt: '', keinTxt: 'alle gültigen Räume ab Minimum, keiner fällt darauf zu, kein Heizstab-Risiko, kein Boost von Hand'}, parts = [];
         var rb = d.roomBelowBed[0];                                                   // seit v4 (Quiet-Freigabe) / v2 (Heizregelung): ein Raum mit eigener Nachheizung ist kein Bedarf
+        var ft = fensterTxt(d); if (ft) { o.keinTxt += '; ' + ft; }
         if (rb) { o.raum = rb; parts.push(rb.name + ' ' + de(rb.min - rb.t, 1) + ' K unter Minimum'); }
         o.eigen = d.roomBelow.filter(function (r) { return r.eigen; });                // nur fuer Texte und den Rueckweg des Effizienz-Deckels (zaehlt weiter fuer Absenkungen)
         d.rooms.forEach(function (r) {
-            if (!r.active || !r.valid || !have(r.min) || r.t < r.min || r.eigen) { return; }
+            if (!r.active || !r.valid || !have(r.min) || r.t < r.min || r.eigen || r.fenster) { return; }
             var tr = raumTrend(S, r, d.now, d.running && S.run && S.run.on ? S.run.start : 0, c.lueftungK); if (tr === null || tr > -c.trendKh) { return; }
             var eta = (r.t - r.min) / -tr * 60;
             if (eta <= c.prognoseMin && (!o.trend || eta < o.trend.eta)) { o.trend = {r: r, tr: tr, eta: eta}; }
@@ -1133,6 +1140,34 @@ var ENGINE = (function () {
         });
         return o;
     }
+    // Fenster offen (28.12.2026, Kevin): faellt der geglaettete Raumwert binnen 60 min um SCORE.lueftungEmaK (0,6 K, ~1 K Rohwert) unter den hoechsten Wert davor, zaehlt der
+    // Raum nicht als Bedarf fuer das ganze Haus (+1 K, Quiet-Freigabe, Comfort), bis er wieder bis 0,3 K an den Wert vor dem Sturz heran ist, hoechstens 6 h; sackt er nochmals
+    // um 0,6 K unter den Tiefstwert, beginnen die 6 h neu. Gleiche Werte wie die Lueftungspause im Lambda-Eingang (optimizer_phase1.py). Der Wert davor zaehlt hoechstens
+    // bis zum Maximum des Raums: Abkuehlen nach Sonne ist kein Fenster. −1 K bleibt unveraendert vorsichtig (geluefteter Raum: keine Absenkung, Reserve). Raeume mit
+    // eigener Nachheizung sind ohnehin kein Bedarf. Setzt r.fenster an d.rooms; S.fen = {Raum: {seit, vor, tief}}.
+    var FENSTER = {sturzK: SCORE.lueftungEmaK, fensterMin: 60, zurueckK: 0.3, maxH: 6};
+    function fensterStep(S, d) {
+        var now = d.now, F = S.fen = (S.fen && typeof S.fen === 'object') ? S.fen : {}, k = FENSTER.sturzK;
+        d.rooms.forEach(function (r) {
+            var x = F[r.id], L = (S.rtr && S.rtr[r.id]) || [], t60 = now - FENSTER.fensterMin * MIN, mx = null;
+            r.fenster = false;
+            if (!r.active || r.eigen || (x && now - x.seit > FENSTER.maxH * 60 * MIN)) { delete F[r.id]; x = null; }
+            if (!r.active || r.eigen || !r.valid || !have(r.t)) { r.fenster = !!x; return; }
+            if (x) {
+                if (r.t >= x.vor - FENSTER.zurueckK - 1e-9) { delete F[r.id]; return; }
+                if (x.tief - r.t >= k - 1e-9) { x.seit = now; x.tief = r.t; }                     // zweites Lueften
+                else if (r.t < x.tief && now - x.seit <= FENSTER.fensterMin * MIN) { x.tief = r.t; }   // derselbe Sturz faellt noch
+            } else {
+                for (var i = 0; i < L.length; i++) { if (L[i][0] >= t60 || (i + 1 < L.length && L[i + 1][0] > t60)) { mx = mx === null ? L[i][1] : Math.max(mx, L[i][1]); } }
+                if (mx !== null && have(r.max)) { mx = Math.min(mx, r.max); }
+                if (mx === null || mx - r.t < k - 1e-9) { return; }
+                x = F[r.id] = {seit: now, vor: mx, tief: r.t};
+            }
+            r.fenster = true;
+        });
+        d.roomBelowBed = d.roomBelowBed.filter(function (r) { return !r.fenster; });
+    }
+    function fensterTxt(d) { var L = d.rooms.filter(function (r) { return r.fenster; }); return L.length ? 'Fenster offen vermutet: ' + L.map(function (r) { return r.name; }).join(', ') + ' (zählt nicht als Bedarf)' : ''; }
     function raumNutzbar(r, c) { return !!(r.active && have(r.t) && have(r.min) && have(r.max) && (r.valid || (have(r.age) && r.age <= c.raumAlterMaxMin))); }
     // Verlauf eines Raums: K/h per Regression im 5-min-Raster ueber trendMin (Lauf und Pause), nach einem Lueftungssturz (>= lueftungK binnen 60 min) erst ab dem Sturz;
     // lueft = Sturz in den letzten lueftSperreMin
@@ -1165,7 +1200,7 @@ var ENGINE = (function () {
             if (ok && have(v.kh) && v.kh <= -c.lueftKh) { v.lueft = true; }                            // Sturz schneller als Heizen/Auskuehlen: Lueften (kein Bedarf)
             var kaltRoh = ok && r.t <= r.min - c.kaltK + 1e-9;
             var kalt = kaltRoh && !v.lueft && !erholtAuf;
-            return {r: r, ok: ok, kh: v.kh, lueft: v.lueft, mid: mid, eigen: eigen, sonne: r.sonne === true, kaltRoh: kaltRoh, kalt: kalt, bed: kalt && !eigen, ueber: ok && r.t >= r.max + c.warmK - 1e-9 && !erholtAb};
+            return {r: r, ok: ok, kh: v.kh, lueft: v.lueft, mid: mid, eigen: eigen, sonne: r.sonne === true, kaltRoh: kaltRoh, kalt: kalt, bed: kalt && !eigen && !r.fenster, ueber: ok && r.t >= r.max + c.warmK - 1e-9 && !erholtAb};
         });
         var okL = x.filter(function (y) { return y.ok; }), o = {dir: 0, rooms: x, kaltL: [], bedL: [], ueberL: [], ueberA: [], sonneL: [], hausWarmA: false, reserve: null, knapp: null, warmst: null, hausWarm: false, verteil: false, keine: false, code: '', alle: okL.length === act.length && act.length > 0};
         if (!okL.length) { o.keine = true; o.code = act.length ? 'keine gültigen Raumwerte (älter als ' + c.raumAlterMaxMin + ' min)' : 'keine Räume mit Komfortband'; return o; }
@@ -1199,9 +1234,9 @@ var ENGINE = (function () {
         } else {
             var kr = x.filter(function (y) { return y.kaltRoh && !y.kalt; });
             var sonneTxt = function () { var y = o.sonneL[0]; return y ? y.r.name + ' mit Sonnenfenster (' + (y.r.sonneTxt || 'Sonne') + '; kein Überschuss für −1 K)' : 'kein Auslöser'; };
-            o.code = kr.length ? kr[0].r.name + ' unter Minimum, aber ' + (kr[0].lueft ? 'gelüftet' : 'erholt sich (' + sg(kr[0].kh, 1) + ' K/h)')
+            o.code = kr.length ? kr[0].r.name + ' unter Minimum, aber ' + (kr[0].r.fenster ? 'Fenster offen vermutet' : kr[0].lueft ? 'gelüftet' : 'erholt sich (' + sg(kr[0].kh, 1) + ' K/h)')
                    : (o.ueberL.length ? o.ueberL[0].r.name + ' über Maximum, aber ' + (!o.alle ? 'nicht alle Raumwerte gültig' : o.lueftL.length ? o.lueftL[0].r.name + ' wird gelüftet (' + sg(o.lueftL[0].kh, 1) + ' K/h)' : (o.reserve < c.reserveK - 1e-9 ? o.knapp.r.name + ' nur ' + de(o.reserve, 1) + ' K über Minimum (Reserve ' + de(c.reserveK, 1) + ' K)' : (o.reserveP < c.reserveK - 0.2 - 1e-9 ? o.knappP.r.name + ' fällt (' + sg(o.knappP.kh, 1) + ' K/h): in ' + c.prognoseH + ' h nur ' + de(o.reserveP, 1) + ' K über Minimum' : sonneTxt())))
-                   : (o.hausWarm && o.sonneL.length ? 'alle Räume über der Bandmitte, aber ' + sonneTxt() : 'alle Räume im Band (knappster ' + o.knapp.r.name + ' ' + de(o.reserve, 1) + ' K über Minimum, Ø ' + sg(o.mitte, 1) + ' K zur Bandmitte)'));
+                   : (o.hausWarm && o.sonneL.length ? 'alle Räume über der Bandmitte, aber ' + sonneTxt() : o.reserve < -1e-9 ? o.knapp.r.name + ' ' + de(-o.reserve, 1) + ' K unter Minimum (Bedarf erst ab ' + de(c.kaltK, 1) + ' K)' : 'alle Räume im Band (knappster ' + o.knapp.r.name + ' ' + de(o.reserve, 1) + ' K über Minimum, Ø ' + sg(o.mitte, 1) + ' K zur Bandmitte)'));
         }
         return o;
     }
@@ -1220,6 +1255,7 @@ var ENGINE = (function () {
             var bedR = L.rooms.filter(function (y) { return y.ok && ids.indexOf(y.r.id) >= 0; });
             var heiss = bedR.filter(function (y) { return y.r.t > y.r.max + 0.5; })[0];
             if (heiss) { return heiss.r.name + ' (Bedarfsraum) ' + de(heiss.r.t - heiss.r.max, 1) + ' K über Maximum'; }
+            if (ap && bedR.length && bedR.every(function (y) { return y.r.fenster; })) { return 'Fenster offen vermutet: ' + bedR.map(function (y) { return y.r.name; }).join(', ') + ' (kein +1 K gegen ein offenes Fenster)'; }
             var gedeckt = !L.bedL.length && bedR.length > 0 && bedR.every(function (y) { return y.r.t >= y.r.min + c.rueckPlusK - 1e-9; });
             R3.deckSeit = gedeckt ? (R3.deckSeit || now) : 0;
             var wz = wirkzeit(d, 1, c), seit = ap ? now - ap.ts : Infinity;
@@ -1296,11 +1332,11 @@ var ENGINE = (function () {
         return o;
     }
     // Phase 2 nur noch als Vergleichskennzahl: je Tag Minuten, in denen die Richtung des Raumeinflusses v3 (Lage ohne Haltezeit) mit dem Raumvorschlag der Phase 2 uebereinstimmt
-    function p2Step(S, d) {
+    function p2Step(S, d, cfg) {
         var P = S.p2 = (S.p2 && typeof S.p2 === 'object') ? S.p2 : {}, k = d.korr && have(num(d.korr.v)) ? num(d.korr.v) : null;
         if (k === null || !d.raum || d.raum.keine || !have(d.shift)) { return; }
         var dk = ymd(d.now), x = P[dk] = P[dk] || [0, 0, 0, 0], p2dir = sgnOf(k - d.shift), v3 = d.raum.dir;
-        if (v3 !== 0 && Math.max(-1, Math.min(1, d.shift + v3)) === d.shift) { v3 = 0; }                  // steht schon
+        if (v3 !== 0 && Math.max(-cfg.rules.raum_offset.minusMaxK, Math.min(1, d.shift + v3)) === d.shift) { v3 = 0; }                  // steht schon
         x[0]++; if (p2dir === v3) { x[1]++; } else if (p2dir === 0) { x[2]++; } else { x[3]++; }          // [Minuten, gleich, nur v3, verschieden/nur Phase 2]
         Object.keys(P).sort().slice(0, -7).forEach(function (kk) { delete P[kk]; });
     }
@@ -1330,7 +1366,7 @@ var ENGINE = (function () {
             if (over.cop) { c.cop.pelKorrW = copKw(over); }                                                 // COP-Korrektur (ausserhalb 0..200 W: Standard)
             if (over.zaehler && over.zaehler.quelle === 'zaehler') { c.zaehler.quelle = 'zaehler'; }        // Strom vom Zaehler (Shelly) statt TOP16 + Korrektur (cop-ziel 17.10.2026, Standard heishamon)
             if (over.copZiel && typeof over.copZiel === 'object') { c.copZiel = over.copZiel; }              // Gütegrad/dT_verd/Frequenz/Abtau aus cop_eta.json (Container, nur lesen; czParam prueft die Werte)
-            if ([1, 2, 3, 4, 5, 6, 7].indexOf(num(over.sv)) >= 0) { c.sv = num(over.sv); }                // Bewertungsregeln v1 ... v7 nachrechnen (nur Replay/Tests)
+            if ([1, 2, 3, 4, 5, 6, 7, 8].indexOf(num(over.sv)) >= 0) { c.sv = num(over.sv); }                // Bewertungsregeln v1 ... v8 nachrechnen (nur Replay/Tests)
         }
         return c;
     }
@@ -2345,7 +2381,8 @@ var ENGINE = (function () {
         d.T = S.takt; d.lag = S.lag && S.lag.res ? S.lag.res : null; d.startM = startModell(S, now);   // Mindestfrequenz (gelernt), Wirkzeit, Startschwelle
         S.raum3 = (S.raum3 && typeof S.raum3 === 'object') ? S.raum3 : {bed: [], deckSeit: 0, resSeit: 0};
         d.sonne = sonneStep(S, d, cfg);                                                 // Raumeinfluss v5: Raum mit Sonnenfenster in der Sonne (r.sonne)
-        d.raum = raumLage(S, d, cfg); kfStep(S, d, inp); p2Step(S, d);                  // Raumeinfluss v3: Lage der Raeume; Kennzahlen Kurvenform und Vergleich Phase 2
+        fensterStep(S, d);                                                              // Fenster offen: Raum zaehlt nicht als Bedarf (r.fenster)
+        d.raum = raumLage(S, d, cfg); kfStep(S, d, inp); p2Step(S, d, cfg);                  // Raumeinfluss v3: Lage der Raeume; Kennzahlen Kurvenform und Vergleich Phase 2
         S.raum3.lage = d.raum.keine ? {dir: null, code: d.raum.code, t: now} : {dir: d.raum.dir, code: d.raum.code, reserve: d.raum.reserve, mitte: d.raum.mitte, t: now, sonne: d.raum.sonneL.map(function (y) { return y.r.name; })};   // Anzeige (v5: Raeume mit Sonnenfenster in der Sonne)
         tgUpdate(S, d); d.vsBase = tagesgang(S, now); d.vsDk = bedarfK(d.vs, cfg.rules.vorausschau, d.vsBase);
         d.bedQ = bedarfQ(S, d, cfg); if ((d.bedQ.ja || d.bedQ.eigen.length) && d.fresh) { S.bedT = now; } d.bedT = S.bedT;   // Bedarf der Quiet-Stufe (Freigabe; Ausschluss fuer den Deckel); die Ruhe des Deckels zaehlt auch ab einem Raum mit eigener Nachheizung unter Minimum
@@ -2444,7 +2481,8 @@ var ENGINE = (function () {
         // Uebergabe statt Hin und Her: verlangt die andere Verschiebungs-Regel genau die stehende Verschiebung, gibt es keinen Rueckweg (Ablauf und Grund ruhen)
         var rdir = d.raum && !d.raum.keine ? d.raum.dir : 0, rV = res.filter(function (x) { return x.id === 'vorausschau'; })[0];
         if (sh !== 0 && rdir === sh) { halten.vorausschau = 'Raumeinfluss verlangt dieselbe Verschiebung (' + sg(d.shift, 0) + ' K)'; halten['quiet_strecken|shift'] = halten.vorausschau; }
-        if (sh !== 0 && d.vs && (cv.nurFahrplan !== 1 || d.vs.quelle === 'fahrplan') && dkv !== null && sh * dkv >= cv.deltaK && rV && !(sh > 0 ? d.roomAbove.length : d.roomBelow.length)) { halten.raum_offset = 'Vorausschau verlangt dieselbe Verschiebung (' + sg(d.shift, 0) + ' K)'; }
+        if (sh > 0 && d.vs && (cv.nurFahrplan !== 1 || d.vs.quelle === 'fahrplan') && dkv !== null && sh * dkv >= cv.deltaK && rV && !d.roomAbove.length) {   // v12: nur +1 K; die 6 h der Absenkung verlaengert die Vorausschau nicht mehr
+            halten.raum_offset = 'Vorausschau verlangt dieselbe Verschiebung (' + sg(d.shift, 0) + ' K)'; }
         Object.keys(halten).forEach(function (k) { delete ende[k]; });
         S.last = now;
         var rec = {t: iso(now), mv: VER, sv: svOf(cfg), in: snapshot(inp),
@@ -2551,7 +2589,7 @@ var ENGINE = (function () {
             if (T.ctx.dir === 'soll_hoch' && d.sonne && d.sonne.an) { fxRun(T, 's', now); }
             if (T.ctx.dir === 'soll_runter' && d.zustand === 'heizgrenze') { fxRun(T, 'hg', now); }
         }
-        if (kind === 'lauf_ende') { if (!T.stop && T.wasRun && !d.running && d.fresh) { T.stop = now; } if (d.running) { T.wasRun = true; } return; }
+        if (kind === 'lauf_ende') { if (!T.stop && T.wasRun && !d.running && d.fresh && !(T.ab && abtauSteht(d))) { T.stop = now - (T.ab && have(d.pauseNow) ? d.pauseNow * MIN : 0); } if (d.running) { T.wasRun = true; } return; }
         if (kind === 'hc_hoch') { if (!T.hit && d.fresh && d.running && d.hc === 0 && d.runMin >= 2 && have(d.hz) && d.hz >= (have(T.ctx.hzS) ? T.ctx.hzS : 28)) { T.hit = now; T.hitHz = d.hz; } return; }   // Comfort faehrt hoch (Ereignis)
         var pr = problemNow(T, d, cfg);
         if (pr !== null) { T.ser.push([now - T.t0, pr]); }
@@ -2634,7 +2672,7 @@ var ENGINE = (function () {
         }
         return null;
     }
-    function svOf(cfg) { return cfg && [1, 2, 3, 4, 5, 6, 7].indexOf(cfg.sv) >= 0 ? cfg.sv : SCORE_VER; }
+    function svOf(cfg) { return cfg && [1, 2, 3, 4, 5, 6, 7, 8].indexOf(cfg.sv) >= 0 ? cfg.sv : SCORE_VER; }
     function ohnePunkte(rule, sv) { return (sv || 1) >= 4 && !!RULE[rule] && RULE[rule].art === 'hinweis'; }   // v4: Hinweise werden gezaehlt, nicht gepunktet
     // Summen je Regel, Regelversion und Bewertungsversion (v1 behaelt den alten Schluessel "regel|vN", damit alte Punkte unveraendert getrennt bleiben)
     function tot(sc, rule, ver, sv) { var k = rule + '|v' + ver + (sv > 1 ? '|s' + sv : ''); return sc.tot[k] = sc.tot[k] || {rule: rule, ver: ver, sv: sv, since: 0, punkte: 0, faelle: 0, bewertet: 0, treffer: 0, fehlalarm: 0, neutral: 0, bs: 0, bsRef: 0, schaden: 0, verpasst: 0, verpasstSperre: 0, wirkN: 0, wirkP: 0, kalib: 0, trefferNeutral: 0, skillN: 0}; }
@@ -2674,6 +2712,7 @@ var ENGINE = (function () {
             var lead = p.lead || (d.roomBelow[0] ? d.roomBelow[0].name : ''), cap = r.id === 'quiet_freigabe' ? deckelOf(d, d.q).hz : null;
             sc.cases.push({id: p.id, rule: r.id, v: R.ver, sv: sv, t0: now, p: prog.p, h: prog.h.slice(), txt: prog.text, bk: bkOf(R, vt), dir: p.dir, done: [], hr: [], pts: 0,
                            tr: newTracker(r.id, now, {lead: lead, dir: p.dir, kind: kindOf(r.id, r.id === 'heizregelung' ? vt : hb, R.ver), H: Math.max.apply(null, prog.h), cap: cap, bed: p.bed || null, hzS: have(p.hzS) ? p.hzS : (r.id === 'heizregelung' ? cfg.rules.heizregelung.hochHz : null)}, d), dmg: r.locks.length ? ['sperre_verletzt'] : []});
+            if (sv >= 9) { sc.cases[sc.cases.length - 1].tr.ab = 1; }                  // v9: Abtau-Stillstand ist kein Laufende
             if (sv >= 6) { fuInit(sc.cases[sc.cases.length - 1].tr, S, now); }      // v6: Gegenprobe mit Fremdursachen
             if (p.ohnePrognose) { var CM = sc.cases[sc.cases.length - 1]; CM.mess = 1; CM.h = [have(p.maxDauerMin) ? p.maxDauerMin : 120]; CM.txt = 'Messvorschlag ohne Prognose (nur Schäden zählen)'; }   // Deckel/Laufzeit v8: kein Treffer/Fehlalarm, Schaeden ueber die ganze Messdauer
         });
@@ -2726,6 +2765,7 @@ var ENGINE = (function () {
                 if (sc.lastSlot[bk] === sk) { return; }
                 var cn = candidateNow(R.id, d, cfg, hb, sv);
                 if (cn) { sc.lastSlot[bk] = sk; sc.cands.push({rule: R.id, bk: bk, t0: now, h: prog.h.slice(), done: [], tr: newTracker(R.id, now, {lead: cn.lead, dir: cn.dir, kind: kindOf(R.id, R.id === 'heizregelung' ? hb : (hb === 'minus' ? null : hb), R.ver), H: Math.max.apply(null, prog.h), cap: cn.cap, bed: cn.bed || null, hzS: have(cn.hzS) ? cn.hzS : null}, d)});
+                          if (sv >= 9) { sc.cands[sc.cands.length - 1].tr.ab = 1; }
                           if (sv >= 6) { fuInit(sc.cands[sc.cands.length - 1].tr, S, now); } }   // v6: Vergleichslagen mit derselben Gegenprobe wie die Faelle
             });
         });
@@ -2757,8 +2797,9 @@ var ENGINE = (function () {
         var H = Math.min(Math.max.apply(null, C.h), cR && have(cR.maxDauerMin) ? cR.maxDauerMin : Infinity) * MIN;   // Bewertung v7 (Kimi-Pruefung 05.11.): Schaeden hoechstens ueber die Frist der Massnahme (Vorausschau: 6 h, nicht 24 h)
         if (now - C.t0 > H || C.tr.cut || !d.fresh) { return; }
         function hit(k) { if (C.dmg.indexOf(k) < 0) { C.dmg.push(k); } }
-        if (hsSchaden(d, C.sv || 1)) { hit('heizstab'); }
-        if (R.art === 'befehl' && (C.dir === 'mehr_leistung' || C.dir === 'soll_runter') && C.tr.wasRun && !d.running && now - C.t0 <= 10 * MIN) { hit('stopp10'); }
+        var v9 = (C.sv || 1) >= 9, seit = v9 && have(d.pauseNow) ? d.pauseNow * MIN : 0;   // v9: Zeit seit dem Stopp (ein Stopp ist erst nach ABL.vorMin sicher keine Abtauung)
+        if (hsSchaden(d, C.sv || 1) && !(v9 && (C.dir === 'mehr_leistung' || C.dir === 'soll_runter'))) { hit('heizstab'); }
+        if (R.art === 'befehl' && (C.dir === 'mehr_leistung' || C.dir === 'soll_runter') && C.tr.wasRun && !d.running && !(v9 && abtauSteht(d)) && now - seit - C.t0 <= 10 * MIN) { hit('stopp10'); }
         if (now - C.t0 <= 30 * MIN && d.running && have(d.vl) && have(d.soll)) {
             var delta = C.dir === 'soll_runter' ? 1 : 0;
             if ((C.dir === 'mehr_leistung' || C.dir === 'soll_runter') && d.vl - d.soll + delta >= cfg.locks.stopK) { hit('ueberschwingen'); }
@@ -2919,6 +2960,7 @@ var ENGINE = (function () {
         }
         return null;
     }
+    function abtauSteht(d) { return !!(d.defrost || d.abtPause || d.ablOffen); }          // v9: Stillstand in der Abtauung (oder hoechstens ABL.vorMin offen, ob er dazu gehoert); ein echter Stopp zaehlt danach mit seiner wahren Zeit
     function hsSchaden(d, sv) { return !!d.heaterOn && !(sv >= 8 && d.defrost); }   // v8: Abtau-Heizstab ist kein Schaden einer Regel
     function missDamage(R, d, cfg, G, sv) {                                             // harte Schaeden im Fenster (v2), je Regel nur die, die ein Vorschlag verhindern sollte
         var kinds = SCORE.verpasstSperre.schaden[R.id] || [];
@@ -2948,7 +2990,7 @@ var ENGINE = (function () {
             if (R.id === 'raum_offset') {
                 // v3: Raum 0,5 K unter Minimum (nutzbar, nicht gelueftet, bis v3 Kinderzimmer oben nur mit offenem Relais, ab v4 ohne Raeume mit eigener Nachheizung), kein Raum ueber Maximum + 0,3 K, 180 min; -1 K (Energie) ist nie "verpasst" (RE-4)
                 var Lm = d.raum && !d.raum.keine ? d.raum.rooms : [];
-                var cold = Lm.filter(function (y) { return y.ok && !y.lueft && !y.eigen && y.r.t <= y.r.min - 0.5; }).map(function (y) { return y.r; });
+                var cold = Lm.filter(function (y) { return y.ok && !y.lueft && !y.r.fenster && !y.eigen && y.r.t <= y.r.min - 0.5; }).map(function (y) { return y.r; });
                 var warm = Lm.filter(function (y) { return y.ok && y.r.t > y.r.max + 0.3; });
                 var dauer9 = have(c.plusLaufMin) && d.running && d.runMin >= c.plusLaufMin;   // v9: im Dauerlauf schlaegt die Regel bewusst kein +1 K vor (Grenze, kein "verpasst", wie minVlC RE-4)
                 cond = d.fresh && cold.length > 0 && warm.length === 0 && !dauer9; need = 180; lead = cold.length ? cold[0].name : '';
@@ -3106,12 +3148,13 @@ var ENGINE = (function () {
     // ------------------------------------------------------------------ Ein-Klick-Uebernahme (ausgeliefert, gesperrt). Nur der Klick sendet; der Rueckweg gehoert zum geklickten Vorschlag.
     var WHITELIST = {                                                                // erlaubte Befehle, Wertebereiche, Ruecklese-Wert; alles andere wird abgelehnt
         SetQuietMode: {topic: 'panasonic_heat_pump/commands/SetQuietMode', werte: [0, 1, 2, 3], ruecklese: 'q', text: 'Quiet-Stufe'},
-        SetZ1HeatRequestTemperature: {topic: 'panasonic_heat_pump/commands/SetZ1HeatRequestTemperature', werte: [-1, 0, 1], ruecklese: 'shift', text: 'Heizkurven-Verschiebung', heizkurve: true},
+        SetZ1HeatRequestTemperature: {topic: 'panasonic_heat_pump/commands/SetZ1HeatRequestTemperature', werte: [-2, -1, 0, 1], ruecklese: 'shift', text: 'Heizkurven-Verschiebung', heizkurve: true},
         SetHeatingControl: {topic: 'panasonic_heat_pump/commands/SetHeatingControl', werte: [0, 1], ruecklese: 'hc', text: 'Heizregelung', namen: ['Comfort', 'Efficiency']}   // seit 14.10.2026 (Regel "Heizregelung")
     };
     // engMaxAlterMin/engAbbruchMin (Regel-Review B7): Rueckweg-Gruende und "halten" der Maschine gelten nur, wenn sie hoechstens 5 min alt sind (sonst gilt die Frist);
     // rechnet die Maschine 30 min nicht, geht jede bestaetigte Uebernahme auf ihren Ausgangswert zurueck (sicherer Abbruch: der Wert des Nutzers vor dem Klick)
-    var APPLY = {maxAlterMin: 2.5, hpMaxAgeMin: 5, abstandMin: 10, proTag: 6, doppelMs: 120000, rueckleseS: 90, wiederholungen: 2, rueckwegVersuche: 3, engMaxAlterMin: 5, engAbbruchMin: 30};
+    var APPLY = {maxAlterMin: 2.5, hpMaxAgeMin: 5, abstandMin: 10, proTag: 6, doppelMs: 120000, rueckleseS: 90, wiederholungen: 2, rueckwegVersuche: 3, engMaxAlterMin: 5, engAbbruchMin: 30,
+                 sendeProTag: 12, wartenMaxMin: 30, spaetMin: 30, haltMaxMin: 1500, handPauseMin: 720, startMin: 15, fortRestMin: 60};   // 28.12.2026: alle gesendeten Befehle samt Wiederholung und Rueckweg; offener Befehl wartet hoechstens; Zielwert nach dem Timeout; "halten" einer Verschiebung (25 h, damit dauerMaxMin 24 h samt Hinweis zuerst greift)
     // Uebernahmen je Groesse (seit 13.10.2026, Regel-Review R6): A.ak = {quiet: …, shift: …}; Quiet und Verschiebung koennen nebeneinander uebernommen sein, wenn die
     // Arbitrierung der Maschine es zulaesst (Mindestabstand ueber beide Groessen). A.aktiv = die juengste (Anzeige, aeltere Leser, Kern-Guard bis zur Haertung).
     function newApply() { return {mv: VER, ak: {}, aktiv: null, pending: null, day: '', n: 0, lastSend: 0, verworfen: [], lastClick: null, alarm: null}; }
@@ -3137,17 +3180,22 @@ var ENGINE = (function () {
     function fremd(W, ist, soll, now) { return {ts: now, stufe: 'info', text: W.text + ' um ' + hhmm(now) + ' von außen auf ' + wTxt(W, ist) + ' gestellt. Übernahme (' + wTxt(W, soll) + ') beendet, der Optimierer stellt nicht zurück.'}; }
     function wTxt(W, v) { return W && W.namen && W.namen[v] !== undefined ? W.namen[v] : String(v); }   // Wert fuer Meldungen: Heizregelung als Wort statt 0/1
     function cmdMsg(name, value, source) { return {topic: WHITELIST[name].topic, payload: String(value), source: source}; }
+    function gesendet(A) { A.ns = (A.ns || 0) + 1; }
+    function neuerTag(A, now) { var day = ymd(now); if (A.day !== day) { A.day = day; A.n = 0; A.ns = 0; } }
+    function modusFalsch(W, plant) { return !!W.heizkurve && ((have(num(plant.heatMode)) && num(plant.heatMode) !== 0) || (have(num(plant.z1Sensor)) && num(plant.z1Sensor) !== 0)); }   // sonst waere der Wert eine Solltemperatur
     function fresh(plant) { return have(num(plant.hpAge)) && num(plant.hpAge) <= APPLY.hpMaxAgeMin; }
     // ctx: {now, enabled (Hauptschalter), knoten (false = Sendeknoten opt_apply_mqtt deaktiviert erzeugt), rules (freigegebene Regel-IDs), eng (OPT_engine: {ts, prop, locks}),
     //       plant ({q, shift, hpAge, block, heatMode, z1Sensor}), cfg, endReason, halten}
     function applyRequest(A, req, ctx) {
         A = fixApply(A);
-        var r = applyRequest0(A, req, ctx); syncAktiv(r.A); return r;
+        var r = applyRequest0(A, req, ctx); syncAktiv(r.A);
+        if (req && req.topic === 'zuruecksetzen' && r.send.length) { r.A.hand = ctx.now; }              // Kevin will gerade nicht: die Automatik pausiert
+        return r;
     }
     function applyRequest0(A, req, ctx) {
         var now = ctx.now, out = {A: A, send: [], toast: null, log: []}, act = req && req.topic, pl = (req && req.payload) || {}, plant = ctx.plant || {};
         function deny(text, color) { out.toast = {text: text, color: color || 'red'}; out.log.push({t: iso(now), aktion: act || '?', ergebnis: 'abgelehnt', grund: text, id: pl.id || null}); return out; }
-        var day = ymd(now); if (A.day !== day) { A.day = day; A.n = 0; }
+        neuerTag(A, now);
         if (act === 'sperren') { out.sperren = true; out.toast = {text: 'Übernahme gesperrt (Hauptschalter aus).', color: 'orange'}; out.log.push({t: iso(now), aktion: 'sperren', ergebnis: 'ok'}); return out; }
         if (act === 'verwerfen') {
             if (!pl.id) { return deny('Kein Vorschlag angegeben.'); }
@@ -3158,6 +3206,11 @@ var ENGINE = (function () {
             var L0 = akList(A);
             if (!L0.length) { return deny('Nichts zurückzusetzen: keine aktive Übernahme.', 'orange'); }
             if (num(plant.block) === 1) { return deny('Alle MQTT-Befehle sind gesperrt (MQTT.block_active). Nichts gesendet.'); }
+            var st0 = errCode(plant.err) || (ctx.eng && ctx.eng.stoerung && ctx.eng.stoerung.code) || null;
+            if (st0) { return deny('Störung der Anlage (' + st0 + '): kein Befehl. Nichts gesendet.'); }
+            if (!fresh(plant)) { return deny('Anlagendaten sind veraltet. Nichts gesendet.'); }
+            L0 = L0.filter(function (a) { return !modusFalsch(WHITELIST[a.name], plant); });
+            if (!L0.length) { return deny('Verschiebung nur im Heizkurvenmodus mit Wasserfühler. Nichts gesendet.'); }
             L0.forEach(function (a) { a.zurueck = 'Zurücksetzen (Klick)'; delete a.rueckFehl; });
             return startReturn(A, ctx, out, 'Zurücksetzen (Klick)', L0.sort(function (x, y) { return y.ts - x.ts; })[0]);
         }
@@ -3192,11 +3245,14 @@ var ENGINE = (function () {
         if (a0 && !fort) { return deny('Für ' + (g === 'quiet' ? 'die Quiet-Stufe' : (g === 'hc' ? 'die Heizregelung' : 'die Verschiebung')) + ' läuft schon eine Übernahme (' + (RULE[a0.rule] ? RULE[a0.rule].kurz : a0.rule) + ', ' + wTxt(WHITELIST[a0.name], a0.von) + ' → ' + wTxt(WHITELIST[a0.name], a0.value) + '); erst zurücksetzen oder den Rückweg abwarten. Nichts gesendet.', 'orange'); }
         if (A.lastSend && now - A.lastSend < APPLY.abstandMin * MIN) { return deny('Zu schnell: frühestens ' + hhmm(A.lastSend + APPLY.abstandMin * MIN) + '. Nichts gesendet.', 'orange'); }
         if (A.n >= APPLY.proTag) { return deny('Tageslimit von ' + APPLY.proTag + ' Befehlen erreicht. Nichts gesendet.'); }
+        if ((A.ns || 0) >= APPLY.sendeProTag) { return deny('Tageslimit von ' + APPLY.sendeProTag + ' gesendeten Befehlen (mit Wiederholungen und Rückwegen) erreicht. Nichts gesendet.'); }
         // ---- senden: genau der angezeigte Vorschlag
         var R = RULE[p.rule], cr = ctx.cfg && ctx.cfg.rules && ctx.cfg.rules[p.rule], maxD = have(num(p.maxDauerMin)) ? num(p.maxDauerMin) : (cr && have(num(cr.maxDauerMin)) ? num(cr.maxDauerMin) : null);
-        var until = (maxD && !p.einmal) ? now + maxD * MIN : null;                     // Heizregelung -> Efficiency: Normalzustand, kein Rueckweg
-        A.n++; A.lastSend = now; A.lastClick = {id: p.id, ts: now}; A.alarm = null;
-        A.pending = {name: p.cmd.name, value: p.cmd.value, ts: now, versuche: 1, art: 'uebernahme', id: p.id, g: g, vorher: num(p.von)};
+        var until = (maxD && !p.einmal) ? (fort && W.heizkurve ? (a0.start || a0.ts) : now) + maxD * MIN : null;   // zweiter Schritt der Heizkurve: Frist ab dem ersten
+        if (fort && W.heizkurve && until && until - now < APPLY.fortRestMin * MIN) { return deny('Der Rückweg steht kurz bevor (' + hhmm(until) + '). Nichts gesendet.', 'orange'); }
+                            // Heizregelung -> Efficiency: Normalzustand, kein Rueckweg
+        A.n++; gesendet(A); delete A.spaet; A.lastSend = now; A.lastClick = {id: p.id, ts: now}; A.alarm = null;
+        A.pending = {name: p.cmd.name, value: p.cmd.value, ts: now, versuche: 1, art: 'uebernahme', id: p.id, g: g, t0: now, vorher: num(p.von)};
         A.ak[g] = {id: p.id, rule: p.rule, groesse: p.groesse || R.groesse, name: p.cmd.name, value: p.cmd.value, von: fort ? a0.von : p.von, ts: now, bis: until, bestaetigt: false,
                    start: fort ? (a0.start || a0.ts) : now, schritte: fort ? (a0.schritte || 1) + 1 : 1};
         if (p.einmal) { A.ak[g].einmal = true; }
@@ -3213,7 +3269,7 @@ var ENGINE = (function () {
         if (A.pending && A.pending.art === 'rueckweg') { out.toast = {text: 'Der Rückweg läuft bereits.', color: 'orange'}; return out; }
         if (A.pending && (A.pending.g || gOfCmd(A.pending.name)) !== g) { out.toast = {text: 'Ein Befehl der anderen Größe wartet noch auf die Bestätigung; der Rückweg folgt danach.', color: 'orange'}; return out; }
         A.pending = {name: a.name, value: a.von, ts: now, versuche: 1, art: 'rueckweg', id: a.id, g: g};
-        A.lastSend = now;
+        A.lastSend = now; gesendet(A);
         out.send.push(cmdMsg(a.name, a.von, 'Optimierer (Rückweg)'));
         out.toast = {text: why + ': ' + WHITELIST[a.name].text + ' zurück auf ' + wTxt(WHITELIST[a.name], a.von) + ' gesendet.', color: ''};
         out.log.push({t: iso(now), aktion: 'rueckweg', ergebnis: 'gesendet', grund: why, id: a.id, befehl: a.name, wert: a.von});
@@ -3222,11 +3278,38 @@ var ENGINE = (function () {
     // alle 15 s: Ruecklesen (Bestaetigung), begrenzte Wiederholung, Warnung bei Abweichung, automatischer Rueckweg (Ablauf, Grund entfallen, Maschine steht)
     function applyTick(A, ctx) {
         A = fixApply(A);
-        var r = applyTick0(A, ctx); syncAktiv(r.A); return r;
+        var frei = !A.pending && !A.spaet && !A.ak.shift, sh = fresh(ctx.plant || {}) ? num(ctx.plant.shift) : null;
+        var r = applyTick0(A, ctx); syncAktiv(r.A);
+        // Eingriff von aussen: laufende Uebernahme ueberstimmt, oder die Verschiebung aenderte sich ohne eigenen Befehl (auch waehrend Node-RED stand) -> Automatik pausiert
+        if (r.log.some(function (x) { return x.aktion === 'fremde_aenderung'; }) || (frei && have(sh) && have(A.sh) && sh !== A.sh)) {
+            A.hand = ctx.now;
+            if ((ctx.auto || []).length) {
+                var tH = 'Eingriff von außen: die selbsttätige Übernahme pausiert bis ' + hhmm(ctx.now + APPLY.handPauseMin * MIN) + '.';
+                r.toast = {text: (r.toast ? r.toast.text + ' ' : '') + tH, color: 'orange'}; r.log.push({t: iso(ctx.now), aktion: 'auto_pause', grund: tH});
+            }
+        }
+        if (have(sh)) { A.sh = sh; }
+        return r;
+    }
+    // Selbsttaetige Uebernahme (28.12.2026, Kevin: "jetzt kann das auch gerne das regeln"): Vorschlaege der Regeln in ctx.auto (apply.json "auto") gehen ohne Klick durch dieselbe
+    // Pruefkette wie ein Klick (applyRequest0). Nur ab Verschiebung bzw. Ausgangswert 0: eine von Hand gesetzte Verschiebung bleibt unangetastet. Verworfene Vorschlaege nicht.
+    // Eine Ablehnung (Sperre, Abstand, Tageslimit) bleibt still, der naechste Takt versucht es wieder, solange der Vorschlag gilt.
+    function autoRequest(A, ctx) {
+        var p = ctx.eng && ctx.eng.prop;
+        if (!p || (ctx.auto || []).indexOf(p.rule) < 0 || A.verworfen.indexOf(p.id) >= 0) { return null; }
+        var g = gOfCmd(p.cmd.name), a0 = A.ak[g];
+        if (num(p.von) !== 0 && !(g === 'shift' && a0 && a0.auto && fortsetzung(a0, p))) { return null; }   // v11: sonst nur der naechste Schritt der eigenen Automatik
+        if ((A.hand && ctx.now - A.hand < APPLY.handPauseMin * MIN) || (ctx.start && ctx.now - ctx.start < APPLY.startMin * MIN)) { return null; }   // Pause nach Handeingriff; nach dem Start erst beobachten
+        if (g === 'shift' && have(A.sh) && num((ctx.plant || {}).shift) !== A.sh) { return null; }   // gerade von aussen geaendert: applyTick setzt gleich die Pause
+        var r = applyRequest0(A, {topic: 'uebernehmen', payload: {id: p.id, sum: p.sum}}, ctx);
+        if (!r.send.length) { return null; }
+        r.send[0].source = 'Optimierer (Automatik)'; r.log[r.log.length - 1].auto = true; A.ak[g].auto = true;
+        return r;
     }
     function applyTick0(A, ctx) {
         var now = ctx.now, out = {A: A, send: [], toast: null, log: []}, P = A.pending, plant = ctx.plant || {};
         var blocked = num(plant.block) === 1 || !!errCode(plant.err) || !!(ctx.eng && ctx.eng.stoerung);   // Notbremse oder Stoerung (Fehlercode, z. B. H23): nichts senden, Rueckweg wartet
+        neuerTag(A, now);
         if (P) {
             var gP = P.g || gOfCmd(P.name), aP = A.ak[gP], W = WHITELIST[P.name], ist = num(plant[W.ruecklese]);
             if (ist === P.value && fresh(plant)) {
@@ -3235,10 +3318,20 @@ var ENGINE = (function () {
                 else if (P.art === 'uebernahme' && aP) { aP.bestaetigt = true; aP.bestTs = now; delete aP.unbestaetigt; out.toast = {text: W.text + ' steht jetzt auf ' + wTxt(W, P.value) + ' (von der Anlage bestätigt).', color: 'green'}; }
                 if (P.art === 'rueckweg') { out.toast = {text: W.text + ' wieder auf ' + wTxt(W, P.value) + ' (bestätigt). Übernahme beendet.', color: 'green'}; delete A.ak[gP]; }
                 out.log.push({t: iso(now), aktion: 'bestaetigt', art: P.art, befehl: P.name, wert: P.value, nach_s: Math.round((now - P.ts) / 1000)});
-            } else if (now - P.ts >= APPLY.rueckleseS * 1000 && !blocked) {
-                var maxV = P.art === 'rueckweg' ? APPLY.rueckwegVersuche : 1 + APPLY.wiederholungen;
-                if (P.versuche < maxV) {
-                    P.versuche++; P.ts = now; A.lastSend = now;
+            } else if (now - P.ts >= APPLY.rueckleseS * 1000) {
+                var neu = P.art === 'uebernahme', maxV = neu ? 1 + APPLY.wiederholungen : APPLY.rueckwegVersuche, alt = neu ? P.vorher : (aP ? aP.value : null);
+                if (have(ist) && fresh(plant) && have(alt) && ist !== alt) {                  // dritter Wert: jemand anderes hat gestellt, nicht ueberschreiben
+                    A.pending = null; delete A.ak[gP]; A.alarm = fremd(W, ist, P.value, now);
+                    out.toast = {text: A.alarm.text, color: 'orange'}; out.log.push({t: iso(now), aktion: 'fremde_aenderung', befehl: P.name, soll: P.value, ist: ist});
+                    return out;
+                }
+                var aus = neu && (ctx.enabled === false || ctx.knoten === false);              // Hauptschalter aus: keine Wiederholung einer Uebernahme (der Rueckweg darf)
+                if (!aus && (blocked || !fresh(plant) || modusFalsch(W, plant))) {
+                    if (!neu || now - (P.t0 || P.ts) < APPLY.wartenMaxMin * MIN) { return out; }   // warten; eine Uebernahme verfaellt, der Rueckweg nicht
+                    aus = true;
+                }
+                if (!aus && P.versuche < maxV && (!neu || (A.ns || 0) < APPLY.sendeProTag)) {
+                    P.versuche++; P.ts = now; A.lastSend = now; gesendet(A);
                     out.send.push(cmdMsg(P.name, P.value, P.art === 'rueckweg' ? 'Optimierer (Rückweg)' : 'Optimierer (Klick)'));
                     out.log.push({t: iso(now), aktion: 'wiederholung', art: P.art, befehl: P.name, wert: P.value, versuch: P.versuche, ist: ist});
                 } else {
@@ -3250,6 +3343,7 @@ var ENGINE = (function () {
                     // Stufe zurueck); sonst blockierte sie diese Groesse fuer jeden weiteren Klick. Unklarer Ist-Wert: aktiv lassen, "Zuruecksetzen" bleibt moeglich.
                     if (P.art === 'uebernahme' && aP) {
                         var vorher = have(P.vorher) ? P.vorher : aP.von;
+                        A.spaet = {g: gP, ts: now, a: JSON.parse(JSON.stringify(aP))};           // kommt der Zielwert doch noch an, gehoert er zu dieser Uebernahme
                         if (ist === vorher && fresh(plant)) { if (vorher === aP.von) { delete A.ak[gP]; } else { aP.value = vorher; aP.bestaetigt = true; aP.schritte = Math.max(1, (aP.schritte || 2) - 1); } }
                         else { aP.unbestaetigt = true; }
                     }
@@ -3258,6 +3352,17 @@ var ENGINE = (function () {
                 }
             }
             return out;
+        }
+        var sp = A.spaet;
+        if (sp) {
+            var aS = A.ak[sp.g];
+            if (now - sp.ts > APPLY.spaetMin * MIN || (aS && aS.id !== sp.a.id)) { delete A.spaet; }
+            else if (fresh(plant) && num(plant[WHITELIST[sp.a.name].ruecklese]) === sp.a.value) {
+                delete A.spaet; A.alarm = null;
+                if (sp.a.einmal) { delete A.ak[sp.g]; } else { aS = A.ak[sp.g] = sp.a; aS.bestaetigt = true; aS.bestTs = now; }
+                out.log.push({t: iso(now), aktion: 'bestaetigt', art: 'uebernahme', befehl: sp.a.name, wert: sp.a.value, nachtraeglich: true});
+                out.toast = {text: WHITELIST[sp.a.name].text + ' steht jetzt auf ' + wTxt(WHITELIST[sp.a.name], sp.a.value) + ' (nachträglich bestätigt).', color: 'green'};
+            }
         }
         // Maschine frisch? Sonst gelten nur die Fristen; steht sie engAbbruchMin, sicherer Abbruch (Regel-Review B7)
         var eng = ctx.eng || {}, engAge = num(eng.ts) ? (now - num(eng.ts)) / MIN : Infinity, engOk = engAge <= APPLY.engMaxAlterMin;
@@ -3284,18 +3389,20 @@ var ENGINE = (function () {
             var kg = a.rule + '|' + (a.groesse || ''), hk = engOk ? (ctx.halten || {}) : {}, ek = engOk ? (ctx.endReason || {}) : {};
             var haupt = !a.groesse || !RULE[a.rule] || RULE[a.rule].groesse === a.groesse;     // Schluessel "regel" gilt nur fuer die Hauptgroesse der Regel (Deckel/Laufzeit: Quiet; +1 K hat "quiet_strecken|shift")
             var halt = hk[kg] || (haupt ? hk[a.rule] : null), er = ek[kg] || (haupt ? ek[a.rule] : null);   // Uebergabe/Bedarf: die Groesse wird weiter gebraucht -> kein Rueckweg (kein Hin und Her)
+            if (W2.heizkurve && now - (a.start || a.ts) >= APPLY.haltMaxMin * MIN) { halt = null; }   // auch eine Uebergabe haelt die Verschiebung nicht endlos
+            if (a.unbestaetigt && fresh(plant) && ist2 === a.value) { a.bestaetigt = true; a.bestTs = now; delete a.unbestaetigt; }   // nach mehr als spaetMin
             if (a.zurueck) { why = a.zurueck; }
             else if (!engOk && engAge >= APPLY.engAbbruchMin && a.bestaetigt) { why = 'Rückweg: die Entscheidungsmaschine rechnet seit ' + (num(eng.ts) ? hhmm(num(eng.ts)) : 'unbekannt') + ' nicht mehr (sicherer Abbruch)'; }
             else if (a.bis && now >= a.bis && !halt) { why = 'Rückweg nach Ablauf (' + hhmm(a.bis) + ')' + (engOk ? (a.bestaetigt && er ? '; ' + er : '') : ', Maschine ohne frische Gründe'); }   // Paket 2: nach ruhender Frist nennt der Rueckweg den Grund (z. B. Bedarf gedeckt)
             else if (a.bestaetigt && er) { why = 'Rückweg: ' + er; }
-            if (why && fresh(plant)) { return startReturn(A, ctx, out, why, a); }
+            if (why && fresh(plant) && !modusFalsch(W2, plant)) { return startReturn(A, ctx, out, why, a); }
         }
-        return out;
+        return (!out.log.length && autoRequest(A, ctx)) || out;
     }
 
     return {VER: VER, SCORE_VER: SCORE_VER, RULES: RULES, RULE: RULE, LOCKS: LOCKS, LOCK_CFG: LOCK_CFG, SCORE: SCORE, WHITELIST: WHITELIST, APPLY: APPLY,
             brier: brier, hPunkte: hPunkte, vorschau: vorschau, bedarfK: bedarfK, VS_LIM: VS_LIM, PLAUS: PLAUS, tagesgang: tagesgang, defaults: defaults, mergeCfg: mergeCfg, newState: newState, fixState: fixState, step: step, report: report, STILLGELEGT: STILLGELEGT, UEB: UEB, uebStep: uebStep, uebSumme: uebSumme, HCW: HCW, hcHinweis: hcHinweis, TAKT: TAKT, TAKT_SCHWELLEN: TAKT_SCHWELLEN, taktCfg: taktCfg, taktNew: taktNew, taktStep: taktStep, taktKennzahlen: taktKennzahlen, mindestLeistung: mindestLeistung, copSumme: copSumme, copTabelle: copTabelle, COP_KORR: COP_KORR, copKw: copKw, pelKorr: pelKorr, korrTxt: korrTxt, bandOf: bandOf, modusOf: modusOf, nlNeu: nlNeu, nlZeilen: nlZeilen, nlEnde: nlEnde, HG: HG, heizgrenzeBeob: heizgrenzeBeob, LAG: LAG, lagMessen: lagMessen, lagStep: lagStep, KB: KB, kbTag: kbTag, kbStep: kbStep, snapshot: snapshot, unsnap: unsnap,
-            checksum: checksum, newApply: newApply, applyRequest: applyRequest, applyTick: applyTick, fortsetzung: fortsetzung, gOfCmd: gOfCmd, iso: iso, ymd: ymd, zielDeckel: zielDeckel, paarVergleich: paarVergleich, zielFrei: zielFrei, deckelOf: deckelOf, deckelTab: deckelTab, DECKEL: DECKEL,
+            checksum: checksum, newApply: newApply, applyRequest: applyRequest, applyTick: applyTick, FENSTER: FENSTER, fensterStep: fensterStep, fortsetzung: fortsetzung, gOfCmd: gOfCmd, iso: iso, ymd: ymd, zielDeckel: zielDeckel, paarVergleich: paarVergleich, zielFrei: zielFrei, deckelOf: deckelOf, deckelTab: deckelTab, DECKEL: DECKEL,
             abtauKennzahl: abtauKennzahl, abtauWetter: abtauWetter, ABL: ABL, startGewollt: startGewollt, ABZ: ABZ, zielStufe: zielStufe,
             bedarfQ: bedarfQ, raumTrend: raumTrend, komfortSicher: komfortSicher, nutzenKurve: nutzenKurve, kindOf: kindOf, kaltQ: kaltQ, zielKalt: zielKalt, nachtMin: nachtMin, HL: HL, hochlaufSumme: hochlaufSumme,
             hhmm: hhmm, isoWeek: isoWeek, de: de, sg: sg,

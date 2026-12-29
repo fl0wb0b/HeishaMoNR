@@ -3834,29 +3834,30 @@ var KNOTEN = __KNOTEN__;                                                        
 var G = function (k) { var v; try { v = global.get(k, 'file'); } catch (e) { v = undefined; } return v !== undefined ? v : global.get(k); };
 function num(v) { if (v === null || v === undefined || v === '' || typeof v === 'boolean') { return null; } v = Number(v); return isFinite(v) ? v : null; }
 function p2(x) { return (x < 10 ? '0' : '') + x; }
-var AC = {enabled: false, rules: []};                                            // keine Datei, kaputte Datei oder enabled != true: gesperrt
-try { var j = JSON.parse(fs.readFileSync('/data/optimizer/apply.json', 'utf8')); if (j && j.enabled === true) { AC.enabled = true; } if (j && Array.isArray(j.rules)) { AC.rules = j.rules.filter(function (x) { return typeof x === 'string'; }); } } catch (e) { /* gesperrt */ }
+var roh = null, AC = {enabled: false, rules: [], auto: []};                                            // keine Datei, kaputte Datei oder enabled != true: gesperrt
+try { roh = String(fs.readFileSync('/data/optimizer/apply.json', 'utf8')); var j = JSON.parse(roh); if (j && j.enabled === true) { AC.enabled = true; } if (j && Array.isArray(j.rules)) { AC.rules = j.rules.filter(function (x) { return typeof x === 'string'; }); } if (j && Array.isArray(j.auto)) { AC.auto = j.auto.filter(function (x) { return typeof x === 'string'; }); } } catch (e) { /* gesperrt */ }
+if (roh !== null && flow.get('notAus') === roh) { AC.enabled = false; }                        // Not-Aus, der sich nicht in die Datei schreiben liess: gilt, bis die Datei geaendert wird
 var A = flow.get('apply');
 if (!A) { try { A = JSON.parse(fs.readFileSync('/data/optimizer/apply-state.json', 'utf8')); } catch (e) { A = null; } }
 var A0 = JSON.stringify(A || null);
 var HP = G('OPT_hp') || {}, hpTs = 0;
 Object.keys(HP).forEach(function (k) { if (k.charAt(0) !== '_' && HP[k] && typeof HP[k].ts === 'number' && HP[k].ts > hpTs) { hpTs = HP[k].ts; } });
 function hpv(n) { var e = HP[n]; return (e && typeof e.v === 'number' && now - e.ts < 30 * MIN) ? e.v : null; }
-function pick(a, b) { return a !== null ? a : b; }
+function hps(n) { var e = HP[n]; return e && now - e.ts < 12 * MIN ? hpv(n) : null; }            // Stellwerte: HeishaMon meldet alle 5 min; aelter als zwei Meldungen = unbekannt (kein Ersatz aus TOP-Werten ohne Zeitstempel)
 var mq = G('MQTT') || {};
-var plant = {q: pick(hpv('Quiet_Mode_Level'), num(G('TOP18_Quiet_Mode_Level'))), shift: pick(hpv('Z1_Heat_Request_Temp'), num(G('TOP27_Z1_Heat_Request_Temp'))), hpAge: hpTs ? (now - hpTs) / MIN : null,
+var plant = {q: hps('Quiet_Mode_Level'), shift: hps('Z1_Heat_Request_Temp'), hpAge: hpTs ? (now - hpTs) / MIN : null,
              block: mq.block_active === 1 ? 1 : 0, heatMode: num(G('TOP76_Heating_Mode')), z1Sensor: num(G('TOP111_Z1_Sensor_Settings')),
              err: (HP.Error && HP.Error.v !== undefined && HP.Error.v !== null) ? String(HP.Error.v) : null,       // Fehlercode (TOP44): bei einer Stoerung (z. B. H23) keine Uebernahme und kein Rueckweg
-             hc: hpv('Heating_Control')};                                                                         // Heizregelung 0 Comfort / 1 Efficiency (Ruecklesen SetHeatingControl, 14.10.2026)
+             hc: hps('Heating_Control')};                                                                         // Heizregelung 0 Comfort / 1 Efficiency (Ruecklesen SetHeatingControl, 14.10.2026)
 var eng = global.get('OPT_engine') || {};
-var ctx = {now: now, enabled: AC.enabled, knoten: KNOTEN, rules: AC.rules, eng: eng, plant: plant, cfg: ENGINE.mergeCfg(Object.assign({}, ((global.get('OPT_cfg') || {}).engine) || {}, {cop: (global.get('OPT_cfg') || {}).cop || {}})), endReason: eng.ende || {}, halten: eng.halten || {}};
+var ctx = {now: now, enabled: AC.enabled, knoten: KNOTEN, rules: AC.rules, auto: AC.auto, start: num(flow.get('applyStart')), eng: eng, plant: plant, cfg: ENGINE.mergeCfg(Object.assign({}, ((global.get('OPT_cfg') || {}).engine) || {}, {cop: (global.get('OPT_cfg') || {}).cop || {}})), endReason: eng.ende || {}, halten: eng.halten || {}};
 var t = String(msg.topic || ''), r;
 try { r = t === 'tick' ? ENGINE.applyTick(A, ctx) : ENGINE.applyRequest(A, {topic: t, payload: (msg.payload && typeof msg.payload === 'object') ? {id: String(msg.payload.id || ''), sum: String(msg.payload.sum || '')} : {}}, ctx); }
 catch (e) { node.warn('Übernahme: ' + e.message); return [null, {topic: 'Optimierer', payload: 'Übernahme: Fehler (' + e.message + '). Nichts gesendet.', highlight: 'red'}, null, null]; }
 A = r.A;
 if (r.sperren) {                                                                  // Not-Aus aus dem Dashboard: Hauptschalter aus (Entsperren nur ueber apply.json)
     AC.enabled = false;
-    try { fs.mkdirSync('/data/optimizer', {recursive: true}); fs.writeFileSync('/data/optimizer/apply.json', JSON.stringify({enabled: false, rules: AC.rules, gesperrt: ENGINE.iso(now), durch: 'Dashboard'}, null, 1)); } catch (e) { node.warn('apply.json: ' + e.message); }
+    try { fs.mkdirSync('/data/optimizer', {recursive: true}); fs.writeFileSync('/data/optimizer/apply.json', JSON.stringify({enabled: false, rules: AC.rules, auto: AC.auto, gesperrt: ENGINE.iso(now), durch: 'Dashboard'}, null, 1)); } catch (e) { flow.set('notAus', roh); node.warn('apply.json: ' + e.message); }
 }
 global.set('OPT_apply_enabled', AC.enabled);
 // letzte Sicherung vor dem Ausgang: nur Whitelist-Topic, nur erlaubter Wert, nie bei Notbremse
@@ -3877,7 +3878,7 @@ if (r.log.length) {
 }
 flow.set('apply', A);
 if (JSON.stringify(A) !== A0) { try { fs.mkdirSync('/data/optimizer', {recursive: true}); fs.writeFileSync('/data/optimizer/apply-state.json', JSON.stringify(A)); } catch (e) { node.warn('apply-state.json: ' + e.message); } }
-global.set('OPT_apply', {ts: now, aktiv: A.aktiv, ak: A.ak || {}, pending: A.pending, alarm: A.alarm, verworfen: A.verworfen, n: A.n, day: A.day, lastSend: A.lastSend, enabled: AC.enabled, knoten: KNOTEN, rules: AC.rules});
+global.set('OPT_apply', {ts: now, aktiv: A.aktiv, ak: A.ak || {}, pending: A.pending, alarm: A.alarm, verworfen: A.verworfen, n: A.n, day: A.day, lastSend: A.lastSend, enabled: AC.enabled, knoten: KNOTEN, rules: AC.rules, auto: AC.auto, hand: A.hand});
 var toast = r.toast ? {topic: 'Optimierer', payload: r.toast.text, highlight: r.toast.color || ''} : null;
 var refresh = (t !== 'tick' || r.log.length) ? {topic: 'anzeige'} : null;
 return [out1.length ? out1 : null, toast, files.length ? files : null, refresh];
@@ -3943,7 +3944,7 @@ upsert({"id": "opt_f_eng", "type": "file", "z": TAB, "name": "Entscheidungen, Pu
 upsert({"id": "opt_i_apply", "type": "inject", "z": TAB, "name": "alle 15 s (Rücklesen, Rückweg)", "props": [{"p": "payload"}, {"p": "topic", "vt": "str"}],
         "repeat": "15", "crontab": "", "once": True, "onceDelay": "55", "topic": "tick", "payload": "", "payloadType": "date", "x": 160, "y": 2240, "wires": [["opt_apply"]]})
 upsert(fn("opt_apply", "Übernahme per Klick (gesperrt ausgeliefert)", ENGINE_CORE_JS + APPLY_WRAP_JS.replace("__KNOTEN__", "true" if APPLY_NODE_ACTIVE else "false"), 4,
-          [["opt_apply_mqtt"], ["opt_ui_toast"], ["opt_f_eng"], ["opt_engine"]], 440, 2240, FS))
+          [["opt_apply_mqtt"], ["opt_ui_toast"], ["opt_f_eng"], ["opt_engine"]], 440, 2240, FS) | {"initialize": "flow.set('applyStart', Date.now());  // Start oder Deploy: die Automatik beobachtet erst (APPLY.startMin)\n"})
 upsert({"id": "opt_broker_cmd", "type": "mqtt-broker", "name": "MQTT (NAS) Optimierer Übernahme", "broker": LOKAL["nas"], "port": "1883",
         "clientid": "nodered-optimizer-cmd", "autoConnect": True, "usetls": False, "protocolVersion": "4", "keepalive": "60",
         "cleansession": True, "autoUnsubscribe": True, "birthTopic": "", "birthQos": "0", "birthRetain": "false", "birthPayload": "",
